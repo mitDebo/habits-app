@@ -1,0 +1,164 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using HabitsApp.Api.IntegrationTests.Infrastructure;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+
+namespace HabitsApp.Api.IntegrationTests.Endpoints;
+
+// Spec: v1-test-scenarios / slice 2 — create & list habits.
+// Request:  { "name": "...", "kind": "toggle" | "number" | "choice", "settings": { ... } }
+// Response: { "id", "kind", "name", "settings", "schedules" }; settings come back with defaults filled in
+// and unset optional fields left out. The detailed settings rules are unit-tested in HabitRulesTests.
+public class HabitEndpointsTests(HabitsApiFactory factory) : IClassFixture<HabitsApiFactory>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private sealed record HabitBody(Guid Id, string Kind, string Name, JsonElement Settings, JsonElement Schedules);
+
+    private const string Toggle = """{"name":"Read","kind":"toggle","settings":{"mark":"✗"}}""";
+
+    // A signed-in user who has been through first visit (POST /api/me).
+    private async Task<HttpClient> NewUser(Guid? userId = null)
+    {
+        var client = factory.CreateClientFor(userId ?? Guid.NewGuid());
+        var response = await client.PostAsJsonAsync("/api/me", new { timeZone = "America/New_York" }, Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return client;
+    }
+
+    private static Task<HttpResponseMessage> PostHabit(HttpClient client, string json) =>
+        client.PostAsync("/api/habits", new StringContent(json, Encoding.UTF8, "application/json"), Ct);
+
+    private static async Task<HabitBody> Created(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<HabitBody>(Ct))!;
+    }
+
+    private static async Task<List<HabitBody>> ListHabits(HttpClient client)
+    {
+        var response = await client.GetAsync("/api/habits", Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<List<HabitBody>>(Ct))!;
+    }
+
+    private static void AssertJson(string expected, JsonElement actual) =>
+        Assert.True(JsonElement.DeepEquals(JsonDocument.Parse(expected).RootElement, actual),
+            $"Expected {expected} but got {actual.GetRawText()}");
+
+    // ---- POST /api/habits: toggle ----------------------------------------------------------
+
+    [Fact]
+    public async Task A_toggle_can_be_created_and_then_listed()
+    {
+        var client = await NewUser();
+
+        var habit = await Created(await PostHabit(client, Toggle));
+
+        Assert.Equal("toggle", habit.Kind);
+        Assert.Equal("Read", habit.Name);
+        AssertJson("""{"mark":"✗"}""", habit.Settings);
+        AssertJson("[]", habit.Schedules);
+        var listed = Assert.Single(await ListHabits(client));
+        Assert.Equal(habit.Id, listed.Id);
+        Assert.Equal(habit.Name, listed.Name);
+        AssertJson("""{"mark":"✗"}""", listed.Settings);
+    }
+
+    [Theory]
+    [InlineData("""{"name":"Read","kind":"toggle"}""")]
+    [InlineData("""{"name":"Read","kind":"toggle","settings":{}}""")]
+    public async Task A_toggle_mark_defaults_to_a_check(string request)
+    {
+        var client = await NewUser();
+
+        var habit = await Created(await PostHabit(client, request));
+
+        AssertJson("""{"mark":"✓"}""", habit.Settings);
+    }
+
+    [Fact]
+    public async Task The_name_is_trimmed()
+    {
+        var client = await NewUser();
+
+        var habit = await Created(await PostHabit(client, """{"name":"  Read  ","kind":"toggle"}"""));
+
+        Assert.Equal("Read", habit.Name);
+    }
+
+    // A new habit is the first version of itself: its lasting identity (root) is its own id.
+    [Fact]
+    public async Task A_new_habit_is_stored_as_its_own_first_version()
+    {
+        var userId = Guid.NewGuid();
+        var client = await NewUser(userId);
+
+        var habit = await Created(await PostHabit(client, Toggle));
+
+        await using var db = DatabaseFixture.CreateDbContext();
+        var row = await db.Database.SqlQuery<HabitRow>($"""
+            SELECT user_id AS "UserId", root_id AS "RootId", parent_id AS "ParentId", kind AS "Kind",
+                   superseded_at AS "SupersededAt", deleted_at AS "DeletedAt"
+            FROM habits.habits WHERE id = {habit.Id}
+            """).SingleAsync(Ct);
+        Assert.Equal(new HabitRow(userId, habit.Id, null, "toggle", null, null), row);
+    }
+
+    private sealed record HabitRow(
+        Guid UserId, Guid RootId, Guid? ParentId, string Kind, DateTime? SupersededAt, DateTime? DeletedAt);
+
+    [Fact]
+    public async Task Duplicate_names_are_allowed()
+    {
+        var client = await NewUser();
+
+        var first = await Created(await PostHabit(client, """{"name":"Read","kind":"toggle"}"""));
+        var second = await Created(await PostHabit(client, """{"name":"Read","kind":"toggle"}"""));
+
+        Assert.NotEqual(first.Id, second.Id);
+        Assert.Equal(2, (await ListHabits(client)).Count);
+    }
+
+    // A sample of each kind of mistake; HabitRulesTests covers every rule.
+    [Theory]
+    [InlineData("""{"name":"","kind":"toggle"}""", "name")]
+    [InlineData("""{"name":"   ","kind":"toggle"}""", "name")]
+    [InlineData("""{"kind":"toggle"}""", "name")]
+    [InlineData("""{"name":"Sixteen chars!!!","kind":"toggle"}""", "name")]
+    [InlineData("""{"name":"Read","kind":"streak"}""", "kind")]
+    [InlineData("""{"name":"Read"}""", "kind")]
+    [InlineData("""{"name":"Read","kind":"toggle","settings":{"mark":"x"}}""", "settings.mark")]
+    public async Task An_invalid_toggle_is_400_naming_the_field_and_saves_nothing(string request, string field)
+    {
+        var client = await NewUser();
+
+        var response = await PostHabit(client, request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<HttpValidationProblemDetails>(Ct);
+        Assert.Contains(field, problem!.Errors.Keys);
+        Assert.Empty(await ListHabits(client));
+    }
+
+    [Fact]
+    public async Task Post_without_a_token_is_401()
+    {
+        var response = await PostHabit(factory.CreateClient(), Toggle);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Post_before_the_profile_exists_is_404()
+    {
+        var client = factory.CreateClientFor(Guid.NewGuid());
+
+        var response = await PostHabit(client, Toggle);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+}
