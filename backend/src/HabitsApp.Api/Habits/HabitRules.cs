@@ -11,6 +11,9 @@ public static class HabitRules
     // Length as a person counts it: one emoji (even 👨‍👩‍👧 or 👍🏽) is one character.
     public static int TextLength(string text) => throw new NotImplementedException();
 
+    // True for exactly one emoji (with any skin tone, joiners, flags or keycaps), nothing else.
+    public static bool IsSingleEmoji(string? text) => throw new NotImplementedException();
+
     // The habit's name: required, at most 15 characters. Expects it already trimmed.
     public static IReadOnlyDictionary<string, string[]> ValidateName(string? name) =>
         throw new NotImplementedException();

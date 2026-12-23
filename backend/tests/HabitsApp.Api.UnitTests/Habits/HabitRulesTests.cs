@@ -119,4 +119,73 @@ public class HabitRulesTests
     {
         AssertInvalid(HabitRules.ValidateSettings(settings), field);
     }
+
+    // ---- emoji ----
+
+    [Theory]
+    [InlineData("🥗")]
+    [InlineData("😀")]
+    [InlineData("👍🏽")]
+    [InlineData("👨‍👩‍👧")]
+    [InlineData("🇺🇸")]
+    [InlineData("❤️")]   // heart + emoji presentation selector
+    [InlineData("1️⃣")]  // keycap
+    [InlineData("✅")]
+    public void A_single_emoji_is_an_emoji(string text)
+    {
+        Assert.True(HabitRules.IsSingleEmoji(text));
+    }
+
+    [Theory]
+    [InlineData("a")]
+    [InlineData("1")]
+    [InlineData("🥗🥗")]
+    [InlineData("😀a")]
+    [InlineData(" 🥗")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void Anything_else_is_not_a_single_emoji(string? text)
+    {
+        Assert.False(HabitRules.IsSingleEmoji(text));
+    }
+
+    // ---- choice ----
+
+    private static ChoiceSettings Choice(params string[] emoji) => new([.. emoji.Select(e => new ChoiceOption(e))]);
+
+    public static TheoryData<ChoiceSettings> ValidChoices => new()
+    {
+        Choice("🥗", "🍔"),
+        Choice("😀", "🙂", "😐", "🙁", "😞"),
+        Choice("👍🏽", "👎🏽", "🇺🇸", "1️⃣"),
+        new ChoiceSettings([new("🥗", "Salad"), new("🍔", "Twenty characters!!!")]), // name exactly 20
+        Choice("🥗", "🍔") with { Show = "dropdown" },
+        Choice("🥗", "🍔") with { Show = "wheel" },
+    };
+
+    [Theory]
+    [MemberData(nameof(ValidChoices))]
+    public void Valid_choice_settings_pass(ChoiceSettings settings)
+    {
+        AssertValid(HabitRules.ValidateSettings(settings));
+    }
+
+    public static TheoryData<ChoiceSettings, string> InvalidChoices => new()
+    {
+        { Choice(), "settings.options" },
+        { Choice("🥗"), "settings.options" },                       // at least two
+        { Choice("🥗", "a"), "settings.options[1].emoji" },
+        { Choice("🥗🍔", "😀"), "settings.options[0].emoji" },       // one emoji per option
+        { Choice("🥗", ""), "settings.options[1].emoji" },
+        { Choice("🥗", "🍔", "🥗"), "settings.options[2].emoji" },   // no two the same
+        { new ChoiceSettings([new("🥗", "Twenty-one characters"), new("🍔")]), "settings.options[0].name" },
+        { Choice("🥗", "🍔") with { Show = "list" }, "settings.show" },
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidChoices))]
+    public void Invalid_choice_settings_name_the_field(ChoiceSettings settings, string field)
+    {
+        AssertInvalid(HabitRules.ValidateSettings(settings), field);
+    }
 }
