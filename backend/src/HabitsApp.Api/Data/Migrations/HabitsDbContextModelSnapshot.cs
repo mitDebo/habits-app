@@ -23,6 +23,70 @@ namespace HabitsApp.Api.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("HabitsApp.Api.Habits.Habit", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<Guid?>("ParentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("parent_id");
+
+                    b.Property<Guid>("RootId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("root_id");
+
+                    b.Property<string>("Settings")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("settings");
+
+                    b.Property<DateTimeOffset?>("SupersededAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("superseded_at");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_habits");
+
+                    b.HasIndex(new[] { "ParentId" }, "ix_habits_parent_id");
+
+                    b.HasIndex(new[] { "RootId" }, "ix_habits_root_id");
+
+                    b.HasIndex(new[] { "UserId", "CreatedAt" }, "ix_habits_user_id_created_at");
+
+                    b.HasIndex(new[] { "RootId" }, "ux_habits_root_id_current")
+                        .IsUnique()
+                        .HasFilter("superseded_at IS NULL");
+
+                    b.ToTable("habits", "habits", t =>
+                        {
+                            t.HasCheckConstraint("ck_habits_kind", "kind IN ('toggle', 'number', 'choice')");
+                        });
+                });
+
             modelBuilder.Entity("HabitsApp.Api.Profiles.Profile", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -68,6 +132,29 @@ namespace HabitsApp.Api.Data.Migrations
 
                             t.HasCheckConstraint("ck_profiles_week_start", "week_start IN ('sunday', 'monday')");
                         });
+                });
+
+            modelBuilder.Entity("HabitsApp.Api.Habits.Habit", b =>
+                {
+                    b.HasOne("HabitsApp.Api.Habits.Habit", null)
+                        .WithMany()
+                        .HasForeignKey("ParentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_habits_habits_parent_id");
+
+                    b.HasOne("HabitsApp.Api.Habits.Habit", null)
+                        .WithMany()
+                        .HasForeignKey("RootId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_habits_habits_root_id");
+
+                    b.HasOne("HabitsApp.Api.Profiles.Profile", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_habits_profiles_user_id");
                 });
 #pragma warning restore 612, 618
         }
