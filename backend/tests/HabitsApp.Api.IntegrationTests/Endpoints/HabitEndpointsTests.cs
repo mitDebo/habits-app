@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using HabitsApp.Api.Habits;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -301,5 +302,101 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : IClassFixture<Habit
         var problem = await response.Content.ReadFromJsonAsync<HttpValidationProblemDetails>(Ct);
         Assert.Contains(field, problem!.Errors.Keys);
         Assert.Empty(await ListHabits(client));
+    }
+
+    // ---- every kind ------------------------------------------------------------------------
+
+    // One sample per kind, reusing the samples above. Every kind in HabitRules.Kinds needs an
+    // entry, so a new kind can't arrive without a create test.
+    private static readonly Dictionary<string, string> Samples = new()
+    {
+        ["toggle"] = Toggle,
+        ["number"] = Number,
+        ["choice"] = Choice,
+    };
+
+    public static TheoryData<string> Kinds => [.. HabitRules.Kinds];
+
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task Every_kind_can_be_created(string kind)
+    {
+        Assert.True(Samples.ContainsKey(kind), $"Add a sample for the \"{kind}\" kind.");
+        var client = await NewUser();
+
+        var habit = await Created(await PostHabit(client, Samples[kind]));
+
+        Assert.Equal(kind, habit.Kind);
+    }
+
+    // ---- GET /api/habits -----------------------------------------------------------------
+
+    [Fact]
+    public async Task A_new_user_has_no_habits()
+    {
+        var client = await NewUser();
+
+        Assert.Empty(await ListHabits(client));
+    }
+
+    [Fact]
+    public async Task Habits_are_listed_oldest_first()
+    {
+        factory.Clock.Set(new DateTimeOffset(2026, 11, 18, 12, 0, 0, TimeSpan.Zero));
+        var client = await NewUser();
+        foreach (var name in new[] { "First", "Second", "Third" })
+        {
+            await Created(await PostHabit(client, $$"""{"name":"{{name}}","kind":"toggle"}"""));
+            factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        var names = (await ListHabits(client)).Select(h => h.Name);
+
+        Assert.Equal(["First", "Second", "Third"], names);
+    }
+
+    [Fact]
+    public async Task Other_users_habits_never_appear()
+    {
+        var alice = await NewUser();
+        var bob = await NewUser();
+        await Created(await PostHabit(alice, """{"name":"Alice's","kind":"toggle"}"""));
+
+        await Created(await PostHabit(bob, """{"name":"Bob's","kind":"toggle"}"""));
+
+        Assert.Equal(["Alice's"], (await ListHabits(alice)).Select(h => h.Name));
+        Assert.Equal(["Bob's"], (await ListHabits(bob)).Select(h => h.Name));
+    }
+
+    // Versions and deletes arrive in slices 6 and 7; here the rows are marked by hand.
+    [Theory]
+    [InlineData("superseded_at")]
+    [InlineData("deleted_at")]
+    public async Task Only_current_undeleted_versions_are_listed(string column)
+    {
+        var client = await NewUser();
+        var kept = await Created(await PostHabit(client, """{"name":"Kept","kind":"toggle"}"""));
+        var hidden = await Created(await PostHabit(client, """{"name":"Hidden","kind":"toggle"}"""));
+
+        await using var db = DatabaseFixture.CreateDbContext();
+        var id = hidden.Id;
+        await (column switch
+        {
+            "superseded_at" => db.Database.ExecuteSqlAsync(
+                $"UPDATE habits.habits SET superseded_at = now() WHERE id = {id}", Ct),
+            "deleted_at" => db.Database.ExecuteSqlAsync(
+                $"UPDATE habits.habits SET deleted_at = now() WHERE id = {id}", Ct),
+            _ => throw new ArgumentOutOfRangeException(nameof(column)),
+        });
+
+        Assert.Equal([kept.Id], (await ListHabits(client)).Select(h => h.Id));
+    }
+
+    [Fact]
+    public async Task Get_without_a_token_is_401()
+    {
+        var response = await factory.CreateClient().GetAsync("/api/habits", Ct);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 }
