@@ -70,4 +70,53 @@ public class HabitRulesTests
     {
         AssertInvalid(HabitRules.ValidateSettings(new ToggleSettings(mark)), "settings.mark");
     }
+
+    // ---- number ----
+
+    public static TheoryData<NumberSettings> ValidNumbers => new()
+    {
+        new NumberSettings(Step: 1m),
+        new NumberSettings(Step: 1m, Min: 0m, Max: 50m, Unit: "pages"),
+        new NumberSettings(Step: 3m),
+        new NumberSettings(Step: 0.01m),
+        new NumberSettings(Step: 0.00003m),
+        new NumberSettings(Step: 0.0000000001m),                 // exactly 10 decimal places
+        new NumberSettings(Step: 4m, Min: 1m, Max: 10m),          // max off-step: highest reachable is 9
+        new NumberSettings(Step: 0.5m, Min: -5m, Max: 5m),
+        new NumberSettings(Step: 1m, Min: 1m, Max: 5m, MinLabel: "Awful", MaxLabel: "Great"),
+        new NumberSettings(Step: 1m, Min: 0m, Max: 10m, Show: "slider"),
+        new NumberSettings(Step: 1m, Show: "dial"),               // a dial doesn't need ends
+        new NumberSettings(Step: 1m, Min: 0m),                    // one end only
+        new NumberSettings(Step: 1m, Unit: "Fifteen chars!!"),
+    };
+
+    [Theory]
+    [MemberData(nameof(ValidNumbers))]
+    public void Valid_number_settings_pass(NumberSettings settings)
+    {
+        AssertValid(HabitRules.ValidateSettings(settings));
+    }
+
+    public static TheoryData<NumberSettings, string> InvalidNumbers => new()
+    {
+        { new NumberSettings(Step: 0m), "settings.step" },
+        { new NumberSettings(Step: -1m), "settings.step" },
+        { new NumberSettings(Step: 0.00000000001m), "settings.step" },                 // 11 decimal places
+        { new NumberSettings(Step: 1m, Min: 5m, Max: 5m), "settings.max" },            // min must be below max
+        { new NumberSettings(Step: 1m, Min: 6m, Max: 5m), "settings.max" },
+        { new NumberSettings(Step: 1m, Unit: "Sixteen chars!!!"), "settings.unit" },
+        { new NumberSettings(Step: 1m, Min: 1m, MinLabel: "Awful"), "settings.minLabel" }, // labels need both ends
+        { new NumberSettings(Step: 1m, Max: 5m, MaxLabel: "Great"), "settings.maxLabel" },
+        { new NumberSettings(Step: 1m, Min: 1m, Max: 5m, MinLabel: "Sixteen chars!!!"), "settings.minLabel" },
+        { new NumberSettings(Step: 1m, Min: 1m, Max: 5m, MaxLabel: "Sixteen chars!!!"), "settings.maxLabel" },
+        { new NumberSettings(Step: 1m, Show: "box"), "settings.show" },
+        { new NumberSettings(Step: 1m, Min: 0m, Show: "slider"), "settings.show" },     // a slider needs both ends
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidNumbers))]
+    public void Invalid_number_settings_name_the_field(NumberSettings settings, string field)
+    {
+        AssertInvalid(HabitRules.ValidateSettings(settings), field);
+    }
 }
