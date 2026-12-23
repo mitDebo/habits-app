@@ -7,12 +7,18 @@ namespace HabitsApp.Api.Habits;
 public static class HabitRules
 {
     public const int MaxNameLength = 15;
+    public const int MaxUnitLength = 15;
+    public const int MaxLabelLength = 15;
+    public const int MaxStepDecimals = 10;
 
     // Every kind, in the order the app offers them. Feeds the "kind" check constraint.
     public static IReadOnlyList<string> Kinds { get; } = ["toggle", "number", "choice"];
 
     // The marks a toggle may use: a check, or a cross ("crossed off", not "missed").
     public static IReadOnlyList<string> ToggleMarks { get; } = ["✓", "✗"];
+
+    // How a number is recorded; the first is the default.
+    public static IReadOnlyList<string> NumberShows { get; } = ["entry", "dial", "slider"];
 
     private static readonly IReadOnlyDictionary<string, string[]> NoErrors = new Dictionary<string, string[]>();
 
@@ -38,7 +44,7 @@ public static class HabitRules
     public static IReadOnlyDictionary<string, string[]> ValidateSettings(HabitSettings settings) => settings switch
     {
         ToggleSettings toggle => ValidateToggle(toggle),
-        NumberSettings => throw new NotImplementedException(),
+        NumberSettings number => ValidateNumber(number),
         ChoiceSettings => throw new NotImplementedException(),
         _ => throw new ArgumentOutOfRangeException(nameof(settings), settings.GetType().Name, "Unknown settings."),
     };
@@ -47,6 +53,44 @@ public static class HabitRules
         ToggleMarks.Contains(toggle.Mark)
             ? NoErrors
             : Error("settings.mark", "The mark must be ✓ or ✗.");
+
+    private static IReadOnlyDictionary<string, string[]> ValidateNumber(NumberSettings number)
+    {
+        var errors = new Dictionary<string, string[]>();
+        var bothEnds = number.Min is not null && number.Max is not null;
+
+        if (number.Step <= 0)
+            errors["settings.step"] = ["The step must be more than 0."];
+        else if (decimal.Round(number.Step, MaxStepDecimals) != number.Step)
+            errors["settings.step"] = [$"The step can have at most {MaxStepDecimals} decimal places."];
+
+        if (number.Min is { } min && number.Max is { } max && min >= max)
+            errors["settings.max"] = ["The max must be above the min."];
+
+        if (number.Unit is { } unit && TextLength(unit) > MaxUnitLength)
+            errors["settings.unit"] = [$"A unit can be at most {MaxUnitLength} characters."];
+
+        CheckLabel(errors, "settings.minLabel", number.MinLabel, bothEnds);
+        CheckLabel(errors, "settings.maxLabel", number.MaxLabel, bothEnds);
+
+        if (!NumberShows.Contains(number.Show))
+            errors["settings.show"] = ["Show must be entry, dial or slider."];
+        else if (number.Show == "slider" && !bothEnds)
+            errors["settings.show"] = ["A slider needs both a min and a max."];
+
+        return errors;
+    }
+
+    // End labels ("Awful" … "Great") only make sense when the number has both ends.
+    private static void CheckLabel(Dictionary<string, string[]> errors, string field, string? label, bool bothEnds)
+    {
+        if (label is null)
+            return;
+        if (!bothEnds)
+            errors[field] = ["End labels need both a min and a max."];
+        else if (TextLength(label) > MaxLabelLength)
+            errors[field] = [$"A label can be at most {MaxLabelLength} characters."];
+    }
 
     private static Dictionary<string, string[]> Error(string field, string message) => new() { [field] = [message] };
 }
