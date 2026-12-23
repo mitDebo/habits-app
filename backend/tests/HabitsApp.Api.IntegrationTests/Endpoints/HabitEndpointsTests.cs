@@ -161,4 +161,82 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : IClassFixture<Habit
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
+
+    // ---- POST /api/habits: number ----------------------------------------------------------
+
+    private const string Number =
+        """{"name":"Pages","kind":"number","settings":{"unit":"pages","min":0,"max":50,"step":1,"show":"dial"}}""";
+
+    [Fact]
+    public async Task A_number_can_be_created_and_then_listed()
+    {
+        const string settings = """{"unit":"pages","min":0,"max":50,"step":1,"show":"dial"}""";
+        var client = await NewUser();
+
+        var habit = await Created(await PostHabit(client, Number));
+
+        Assert.Equal("number", habit.Kind);
+        Assert.Equal("Pages", habit.Name);
+        AssertJson(settings, habit.Settings);
+        AssertJson("[]", habit.Schedules);
+        var listed = Assert.Single(await ListHabits(client));
+        Assert.Equal(habit.Id, listed.Id);
+        Assert.Equal(habit.Name, listed.Name);
+        AssertJson(settings, listed.Settings);
+    }
+
+    [Fact]
+    public async Task A_number_shows_as_an_entry_by_default()
+    {
+        var client = await NewUser();
+
+        var habit = await Created(await PostHabit(client, """{"name":"Pages","kind":"number","settings":{"step":1}}"""));
+
+        AssertJson("""{"step":1,"show":"entry"}""", habit.Settings);
+    }
+
+    [Fact]
+    public async Task The_unit_is_trimmed_and_a_blank_unit_is_left_out()
+    {
+        var client = await NewUser();
+
+        var trimmed = await Created(await PostHabit(client,
+            """{"name":"Pages","kind":"number","settings":{"unit":"  pages ","step":1}}"""));
+        var blank = await Created(await PostHabit(client,
+            """{"name":"Laps","kind":"number","settings":{"unit":"  ","step":1}}"""));
+
+        AssertJson("""{"unit":"pages","step":1,"show":"entry"}""", trimmed.Settings);
+        AssertJson("""{"step":1,"show":"entry"}""", blank.Settings);
+    }
+
+    [Fact]
+    public async Task Number_settings_keep_their_exact_decimals()
+    {
+        var client = await NewUser();
+
+        await Created(await PostHabit(client,
+            """{"name":"Dose","kind":"number","settings":{"min":0.5,"max":2.25,"step":0.00003}}"""));
+
+        var listed = Assert.Single(await ListHabits(client));
+        Assert.Equal(0.5m, listed.Settings.GetProperty("min").GetDecimal());
+        Assert.Equal(2.25m, listed.Settings.GetProperty("max").GetDecimal());
+        Assert.Equal(0.00003m, listed.Settings.GetProperty("step").GetDecimal());
+    }
+
+    // A sample of each kind of mistake; HabitRulesTests covers every rule.
+    [Theory]
+    [InlineData("""{"name":"Pages","kind":"number"}""", "settings")]                             // a number needs a step
+    [InlineData("""{"name":"Pages","kind":"number","settings":{"step":0}}""", "settings.step")]
+    [InlineData("""{"name":"Pages","kind":"number","settings":{"step":"lots"}}""", "settings")] // wrong type
+    public async Task An_invalid_number_is_400_naming_the_field_and_saves_nothing(string request, string field)
+    {
+        var client = await NewUser();
+
+        var response = await PostHabit(client, request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<HttpValidationProblemDetails>(Ct);
+        Assert.Contains(field, problem!.Errors.Keys);
+        Assert.Empty(await ListHabits(client));
+    }
 }
