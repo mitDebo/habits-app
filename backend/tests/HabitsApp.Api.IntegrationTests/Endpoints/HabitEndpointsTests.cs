@@ -239,4 +239,67 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : IClassFixture<Habit
         Assert.Contains(field, problem!.Errors.Keys);
         Assert.Empty(await ListHabits(client));
     }
+
+    // ---- POST /api/habits: choice ----------------------------------------------------------
+
+    private const string Choice =
+        """{"name":"Lunch","kind":"choice","settings":{"options":[{"emoji":"🥗","name":"Salad"},{"emoji":"🍔"}],"show":"wheel"}}""";
+
+    [Fact]
+    public async Task A_choice_can_be_created_and_then_listed()
+    {
+        const string settings = """{"options":[{"emoji":"🥗","name":"Salad"},{"emoji":"🍔"}],"show":"wheel"}""";
+        var client = await NewUser();
+
+        var habit = await Created(await PostHabit(client, Choice));
+
+        Assert.Equal("choice", habit.Kind);
+        Assert.Equal("Lunch", habit.Name);
+        AssertJson(settings, habit.Settings);
+        AssertJson("[]", habit.Schedules);
+        var listed = Assert.Single(await ListHabits(client));
+        Assert.Equal(habit.Id, listed.Id);
+        Assert.Equal(habit.Name, listed.Name);
+        AssertJson(settings, listed.Settings);
+    }
+
+    [Fact]
+    public async Task A_choice_shows_as_buttons_by_default()
+    {
+        var client = await NewUser();
+
+        var habit = await Created(await PostHabit(client,
+            """{"name":"Lunch","kind":"choice","settings":{"options":[{"emoji":"🥗"},{"emoji":"🍔"}]}}"""));
+
+        AssertJson("""{"options":[{"emoji":"🥗"},{"emoji":"🍔"}],"show":"buttons"}""", habit.Settings);
+    }
+
+    [Fact]
+    public async Task Option_names_are_trimmed_and_blank_ones_are_left_out()
+    {
+        var client = await NewUser();
+
+        var habit = await Created(await PostHabit(client,
+            """{"name":"Lunch","kind":"choice","settings":{"options":[{"emoji":"🥗","name":" Salad "},{"emoji":"🍔","name":"   "}]}}"""));
+
+        AssertJson("""{"options":[{"emoji":"🥗","name":"Salad"},{"emoji":"🍔"}],"show":"buttons"}""", habit.Settings);
+    }
+
+    // A sample of each kind of mistake; HabitRulesTests covers every rule.
+    [Theory]
+    [InlineData("""{"name":"Lunch","kind":"choice"}""", "settings")]                              // a choice needs options
+    [InlineData("""{"name":"Lunch","kind":"choice","settings":{"options":[{"emoji":"🥗"}]}}""", "settings.options")]
+    [InlineData("""{"name":"Lunch","kind":"choice","settings":{"options":[{"emoji":"🥗"},{"emoji":"a"}]}}""",
+        "settings.options[1].emoji")]
+    public async Task An_invalid_choice_is_400_naming_the_field_and_saves_nothing(string request, string field)
+    {
+        var client = await NewUser();
+
+        var response = await PostHabit(client, request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<HttpValidationProblemDetails>(Ct);
+        Assert.Contains(field, problem!.Errors.Keys);
+        Assert.Empty(await ListHabits(client));
+    }
 }
