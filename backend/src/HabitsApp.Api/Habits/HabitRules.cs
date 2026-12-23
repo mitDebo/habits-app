@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 
@@ -99,7 +100,7 @@ public static class HabitRules
         ToggleSettings toggle => ValidateToggle(toggle),
         NumberSettings number => ValidateNumber(number),
         ChoiceSettings choice => ValidateChoice(choice),
-        _ => throw new ArgumentOutOfRangeException(nameof(settings), settings.GetType().Name, "Unknown settings."),
+        _ => throw new UnreachableException($"No rules for {settings.GetType().Name}."),
     };
 
     private static IReadOnlyDictionary<string, string[]> ValidateToggle(ToggleSettings toggle) =>
