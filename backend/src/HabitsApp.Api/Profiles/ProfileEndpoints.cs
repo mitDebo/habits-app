@@ -1,12 +1,11 @@
 using System.Security.Claims;
 using HabitsApp.Api.Auth;
-using HabitsApp.Api.Data;
+using HabitsApp.Api.Outcomes;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using Npgsql;
 
 namespace HabitsApp.Api.Profiles;
 
+// HTTP only: read the request and the signed-in user, call ProfileService, turn the outcome into a response.
 public static class ProfileEndpoints
 {
     // POST body: the browser's time zone, used only if the profile doesn't exist yet.
@@ -34,82 +33,21 @@ public static class ProfileEndpoints
     private static async Task<IResult> EnsureProfile(
         [FromBody] EnsureProfileRequest body,
         ClaimsPrincipal user,
-        [FromServices] HabitsDbContext db,
-        [FromServices] TimeProvider clock,
-        CancellationToken ct)
-    {
-        if (!ProfileRules.IsValidTimeZone(body.TimeZone))
-            return Invalid("timeZone", "Must be an IANA time zone name, such as America/New_York.");
+        [FromServices] ProfileService profiles,
+        CancellationToken ct) =>
+        (await profiles.EnsureAsync(user.UserId(), body.TimeZone, ct))
+            .ToHttp(profile => Results.Ok(ToResponse(profile)));
 
-        var userId = user.UserId();
-        var profile = await db.Profiles.FindAsync([userId], ct);
-        if (profile is null)
-        {
-            var now = clock.GetUtcNow();
-            profile = new Profile
-            {
-                UserId = userId,
-                TimeZone = body.TimeZone!,
-                WeekStart = ProfileRules.WeekStarts[0],
-                DateFormat = ProfileRules.DateFormats[0],
-                ShortDateFormat = ProfileRules.ShortDateFormats[0],
-                CreatedAt = now,
-                UpdatedAt = now,
-            };
-            db.Profiles.Add(profile);
-            try
-            {
-                await db.SaveChangesAsync(ct);
-            }
-            catch (DbUpdateException e) when (e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
-            {
-                // Two first visits raced (e.g. two tabs) and the other one won: use its row.
-                db.ChangeTracker.Clear();
-                profile = await db.Profiles.SingleAsync(p => p.UserId == userId, ct);
-            }
-        }
-
-        return Results.Ok(ToResponse(profile, clock));
-    }
-
-    // Settings: change only the fields sent. Any invalid field rejects the whole request.
+    // Settings: change only the fields sent.
     private static async Task<IResult> UpdateProfile(
         [FromBody] UpdateProfileRequest body,
         ClaimsPrincipal user,
-        [FromServices] HabitsDbContext db,
-        [FromServices] TimeProvider clock,
-        CancellationToken ct)
-    {
-        var profile = await db.Profiles.FindAsync([user.UserId()], ct);
-        if (profile is null)
-            return Results.NotFound();
+        [FromServices] ProfileService profiles,
+        CancellationToken ct) =>
+        (await profiles.UpdateAsync(user.UserId(),
+            new ProfileService.SettingsChange(body.TimeZone, body.WeekStart, body.DateFormat, body.ShortDateFormat), ct))
+            .ToHttp(profile => Results.Ok(ToResponse(profile)));
 
-        var errors = new Dictionary<string, string[]>();
-        if (body.TimeZone is not null && !ProfileRules.IsValidTimeZone(body.TimeZone))
-            errors["timeZone"] = ["Must be an IANA time zone name, such as America/New_York."];
-        if (body.WeekStart is not null && !ProfileRules.WeekStarts.Contains(body.WeekStart))
-            errors["weekStart"] = [$"Must be one of: {string.Join(", ", ProfileRules.WeekStarts)}."];
-        if (body.DateFormat is not null && !ProfileRules.DateFormats.Contains(body.DateFormat))
-            errors["dateFormat"] = [$"Must be one of: {string.Join(", ", ProfileRules.DateFormats)}."];
-        if (body.ShortDateFormat is not null && !ProfileRules.ShortDateFormats.Contains(body.ShortDateFormat))
-            errors["shortDateFormat"] = [$"Must be one of: {string.Join(", ", ProfileRules.ShortDateFormats)}."];
-        if (errors.Count > 0)
-            return Results.ValidationProblem(errors);
-
-        profile.TimeZone = body.TimeZone ?? profile.TimeZone;
-        profile.WeekStart = body.WeekStart ?? profile.WeekStart;
-        profile.DateFormat = body.DateFormat ?? profile.DateFormat;
-        profile.ShortDateFormat = body.ShortDateFormat ?? profile.ShortDateFormat;
-        profile.UpdatedAt = clock.GetUtcNow();
-        await db.SaveChangesAsync(ct);
-
-        return Results.Ok(ToResponse(profile, clock));
-    }
-
-    private static IResult Invalid(string field, string message) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
-
-    private static ProfileResponse ToResponse(Profile profile, TimeProvider clock) =>
-        new(profile.TimeZone, profile.WeekStart, profile.DateFormat, profile.ShortDateFormat,
-            ProfileRules.Today(clock.GetUtcNow(), profile.TimeZone));
+    private static ProfileResponse ToResponse(ProfileService.ProfileView profile) =>
+        new(profile.TimeZone, profile.WeekStart, profile.DateFormat, profile.ShortDateFormat, profile.Today);
 }

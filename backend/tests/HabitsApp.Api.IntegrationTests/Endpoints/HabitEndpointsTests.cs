@@ -341,12 +341,14 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     {
         var alice = await NewUser();
         var bob = await NewUser();
-        await Created(await PostHabit(alice, """{"name":"Alice's","kind":"toggle"}"""));
+        var aliceHabit = await Created(await PostHabit(alice, """{"name":"Alice's","kind":"toggle"}"""));
 
-        await Created(await PostHabit(bob, """{"name":"Bob's","kind":"toggle"}"""));
+        var bobHabit = await Created(await PostHabit(bob, """{"name":"Bob's","kind":"toggle"}"""));
 
-        Assert.Equal(["Alice's"], (await ListHabits(alice)).Select(h => h.Name));
-        Assert.Equal(["Bob's"], (await ListHabits(bob)).Select(h => h.Name));
+        // Assert.Equal compares whole sequences: exactly these ids, nothing extra.
+        Assert.NotEqual(aliceHabit.Id, bobHabit.Id);
+        Assert.Equal([aliceHabit.Id], (await ListHabits(alice)).Select(h => h.Id));
+        Assert.Equal([bobHabit.Id], (await ListHabits(bob)).Select(h => h.Id));
     }
 
     // Versions and deletes arrive in slices 6 and 7; here the rows are marked by hand.

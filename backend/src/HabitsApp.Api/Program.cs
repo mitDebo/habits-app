@@ -19,6 +19,11 @@ builder.Services.AddDbContext<HabitsDbContext>(options =>
     options.UseNpgsql(config.GetConnectionString("Habits"), HabitsDbContext.ConfigureNpgsql));
 builder.Services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("database");
 
+// Feature services: the app's rules, one per feature, used by that feature's endpoints.
+builder.Services.AddScoped<ProfileService>();
+builder.Services.AddScoped<HabitService>();
+builder.Services.AddScoped<ScheduleService>();
+
 // Authentication: validate Supabase access tokens (JWTs). Authority is the Supabase
 // auth issuer; the handler fetches its public signing keys from there, so no secret is stored.
 var issuer = config["Auth:Issuer"] ?? throw new InvalidOperationException("Auth:Issuer is not configured.");
