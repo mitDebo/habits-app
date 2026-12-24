@@ -196,6 +196,17 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : IClassFixture<Ha
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
+    // "Today" needs the profile's time zone, so there's nothing to show before first visit.
+    [Fact]
+    public async Task Get_before_the_profile_exists_is_404()
+    {
+        var client = factory.CreateClientFor(Guid.NewGuid());
+
+        var response = await client.GetAsync("/api/schedules", Ct);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
     [Fact]
     public async Task Put_before_the_profile_exists_is_404()
     {
