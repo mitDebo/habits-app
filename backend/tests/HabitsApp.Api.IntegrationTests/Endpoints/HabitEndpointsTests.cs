@@ -18,7 +18,8 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         string Kind,
         string Name,
         JsonElement Settings,
-        JsonElement Schedules);
+        JsonElement Schedules
+    );
 
     private const string Toggle = """{"name":"Read","kind":"toggle","settings":{"mark":"✗"}}""";
 
@@ -107,7 +108,8 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Guid? ParentId,
         string Kind,
         DateTime? SupersededAt,
-        DateTime? DeletedAt);
+        DateTime? DeletedAt
+    );
 
     [Fact]
     public async Task Duplicate_names_are_allowed()

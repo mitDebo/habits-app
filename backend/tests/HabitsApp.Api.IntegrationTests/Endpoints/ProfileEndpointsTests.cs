@@ -21,7 +21,8 @@ public class ProfileEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         string WeekStart,
         string DateFormat,
         string ShortDateFormat,
-        DateOnly Today);
+        DateOnly Today
+    );
 
     private static async Task<ProfileBody> ReadProfile(HttpResponseMessage response)
     {

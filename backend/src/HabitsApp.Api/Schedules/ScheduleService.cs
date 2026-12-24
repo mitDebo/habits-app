@@ -17,7 +17,8 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         string? Name,
         DateOnly? Start,
         int? CycleLength,
-        bool Deleted);
+        bool Deleted
+    );
 
     // A schedule as it stands today.
     public sealed record ScheduleView(
@@ -26,7 +27,8 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         string Name,
         int CycleLength,
         Cycle CurrentCycle,
-        bool Started);
+        bool Started
+    );
 
     // The user's active schedules as they stand today (in the profile's time zone), oldest first.
     // Not found when there's no profile yet: "today" needs its time zone.

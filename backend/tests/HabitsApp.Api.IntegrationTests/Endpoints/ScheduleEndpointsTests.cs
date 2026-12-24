@@ -18,7 +18,8 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
 {
     private sealed record CycleBody(
         DateOnly First,
-        DateOnly Last);
+        DateOnly Last
+    );
 
     private sealed record ScheduleBody(
         Guid Id,
@@ -26,7 +27,8 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         string Name,
         int CycleLength,
         CycleBody CurrentCycle,
-        bool Started);
+        bool Started
+    );
 
     // Noon in New York on the given day, so "today" for the profile is that day.
     private void Today(int year, int month, int day) =>
@@ -228,7 +230,8 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Guid? ParentId,
         string Name,
         DateOnly EffectiveFrom,
-        int CycleLengthDays);
+        int CycleLengthDays
+    );
 
     // Every version of a schedule, oldest first, read straight from the table (versions aren't part of the API).
     private static async Task<List<VersionRow>> Versions(Guid scheduleId)

@@ -16,14 +16,16 @@ public static class ScheduleEndpoints
         string? Name,
         DateOnly? Start,
         int? CycleLength,
-        bool Deleted = false);
+        bool Deleted = false
+    );
 
     // PUT body: only the schedules that changed.
     public sealed record SaveSchedulesRequest(IReadOnlyList<ScheduleChange>? Schedules);
 
     public sealed record CycleResponse(
         DateOnly First,
-        DateOnly Last);
+        DateOnly Last
+    );
 
     // What GET and PUT return for each schedule, oldest first.
     public sealed record ScheduleResponse(
@@ -32,7 +34,8 @@ public static class ScheduleEndpoints
         string Name,
         int CycleLength,
         CycleResponse CurrentCycle,
-        bool Started);
+        bool Started
+    );
 
     // Handler parameters always say where they come from: [FromBody], [FromServices], [FromRoute],
     // [FromQuery]. ClaimsPrincipal and CancellationToken come from the request and take no attribute.

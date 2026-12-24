@@ -13,7 +13,8 @@ public static class HabitEndpoints
     public sealed record CreateHabitRequest(
         string? Name,
         string? Kind,
-        JsonElement? Settings);
+        JsonElement? Settings
+    );
 
     // What both endpoints return. Id is the habit's lasting identity (its root id).
     // Schedules is always empty until slice 4 puts habits into schedules.
@@ -22,7 +23,8 @@ public static class HabitEndpoints
         string Kind,
         string Name,
         JsonElement Settings,
-        IReadOnlyList<Guid> Schedules);
+        IReadOnlyList<Guid> Schedules
+    );
 
     // Handler parameters always say where they come from: [FromBody], [FromServices], [FromRoute],
     // [FromQuery]. ClaimsPrincipal and CancellationToken come from the request and take no attribute.

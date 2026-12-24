@@ -14,7 +14,8 @@ public sealed class HabitService(HabitsDbContext db, TimeProvider clock)
     public sealed record NewHabit(
         string? Name,
         string? Kind,
-        JsonElement? Settings);
+        JsonElement? Settings
+    );
 
     // Settings JSON, both ways. Strict on the way in (a missing step, a null emoji or "step": "lots" is
     // an error, not a silent default); unset optional fields are left out on the way out.
