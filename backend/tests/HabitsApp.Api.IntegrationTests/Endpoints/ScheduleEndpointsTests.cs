@@ -160,12 +160,14 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Today(2026, 11, 18);
         var alice = await NewUser();
         var bob = await NewUser();
-        await Saved(await PutSchedules(alice, NewTab("Alice's", "2026-11-16", 7)));
+        var aliceTab = Assert.Single(await Saved(await PutSchedules(alice, NewTab("Alice's", "2026-11-16", 7))));
 
-        await Saved(await PutSchedules(bob, NewTab("Bob's", "2026-11-16", 7)));
+        var bobsSave = await Saved(await PutSchedules(bob, NewTab("Bob's", "2026-11-16", 7)));
 
-        Assert.Equal(["Alice's"], (await ListSchedules(alice)).Select(s => s.Name));
-        Assert.Equal(["Bob's"], (await ListSchedules(bob)).Select(s => s.Name));
+        // Assert.Equal compares whole sequences: exactly these ids, nothing extra.
+        var bobTab = Assert.Single(bobsSave);
+        Assert.Equal([aliceTab.Id], (await ListSchedules(alice)).Select(s => s.Id));
+        Assert.Equal([bobTab.Id], (await ListSchedules(bob)).Select(s => s.Id));
     }
 
     [Fact]
