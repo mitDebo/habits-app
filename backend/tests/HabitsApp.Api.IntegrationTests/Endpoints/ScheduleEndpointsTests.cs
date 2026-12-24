@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace HabitsApp.Api.IntegrationTests.Endpoints;
 
@@ -394,5 +395,195 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Assert.Equal(new CycleBody(new(2026, 12, 2), new(2026, 12, 8)), moved.CurrentCycle);
         Assert.False(moved.Started);
         Assert.Equal(new DateOnly(2026, 12, 2), Assert.Single(await Versions(tab.Id)).EffectiveFrom);
+    }
+
+    // ---- PUT /api/schedules: deleting, concurrency and limits -------------------------------
+
+    private static string EditItem(ScheduleBody tab, string name) =>
+        $$"""{"id":"{{tab.Id}}","version":{{tab.Version}},"name":"{{name}}","start":"{{tab.CurrentCycle.First:yyyy-MM-dd}}","cycleLength":{{tab.CycleLength}}}""";
+
+    private static string DeleteItem(ScheduleBody tab) =>
+        $$"""{"id":"{{tab.Id}}","version":{{tab.Version}},"deleted":true}""";
+
+    private static string Save(params string[] items) => $$"""{"schedules":[{{string.Join(",", items)}}]}""";
+
+    private async Task<(HttpClient Client, ScheduleBody A, ScheduleBody B)> TwoTabs()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var tabs = await Saved(await PutSchedules(client, """
+            {"schedules":[
+              {"name":"A","start":"2026-11-16","cycleLength":7},
+              {"name":"B","start":"2026-11-16","cycleLength":7}
+            ]}
+            """));
+        return (client, tabs[0], tabs[1]);
+    }
+
+    [Fact]
+    public async Task Deleting_a_tab_removes_it_and_keeps_its_history()
+    {
+        var (client, a, b) = await TwoTabs();
+
+        var saved = await Saved(await PutSchedules(client, Save(DeleteItem(a))));
+
+        Assert.Equal([b.Id], saved.Select(s => s.Id));
+        Assert.Equal([b.Id], (await ListSchedules(client)).Select(s => s.Id));
+        Assert.Single(await Versions(a.Id));
+    }
+
+    // All or nothing: one stale version rejects the whole save, including the other tab's change.
+    [Fact]
+    public async Task A_stale_version_on_any_tab_is_409_and_nothing_in_the_save_is_kept()
+    {
+        var (client, a, b) = await TwoTabs();
+        await Saved(await PutSchedules(client, Save(EditItem(a, "A2"))));   // a is now version 2
+
+        var response = await PutSchedules(client, Save(EditItem(a, "A3"), EditItem(b, "B2")));
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var tabs = await ListSchedules(client);
+        Assert.Equal(["A2", "B"], tabs.Select(s => s.Name));
+        Assert.Equal([2, 1], tabs.Select(s => s.Version));
+    }
+
+    [Fact]
+    public async Task Deleting_with_a_stale_version_is_409()
+    {
+        var (client, a, _) = await TwoTabs();
+        await Saved(await PutSchedules(client, Save(EditItem(a, "A2"))));
+
+        var response = await PutSchedules(client, Save(DeleteItem(a)));
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(2, (await ListSchedules(client)).Count);
+    }
+
+    [Fact]
+    public async Task A_tab_left_out_of_the_save_keeps_its_version()
+    {
+        var (client, a, b) = await TwoTabs();
+
+        var saved = await Saved(await PutSchedules(client, Save(EditItem(a, "A2"))));
+
+        Assert.Equal([2, 1], saved.Select(s => s.Version));
+        Assert.Equal(b, saved[1]);
+    }
+
+    [Fact]
+    public async Task Someone_elses_tab_is_404_and_nothing_in_the_save_is_kept()
+    {
+        Today(2026, 11, 18);
+        var alice = await NewUser();
+        var bob = await NewUser();
+        var alicesTab = Assert.Single(await Saved(await PutSchedules(alice, NewTab("Alice's", "2026-11-16", 7))));
+
+        var response = await PutSchedules(bob, Save(
+            """{"name":"Bob's","start":"2026-11-16","cycleLength":7}""",
+            EditItem(alicesTab, "Taken")));
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Empty(await ListSchedules(bob));
+        Assert.Equal(alicesTab, Assert.Single(await ListSchedules(alice)));
+    }
+
+    [Fact]
+    public async Task A_tab_that_does_not_exist_is_404()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+
+        var response = await PutSchedules(client, Save(
+            $$"""{"id":"{{Guid.NewGuid()}}","version":1,"name":"Ghost","start":"2026-11-16","cycleLength":7}"""));
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_empty_save_changes_nothing()
+    {
+        var (client, a, b) = await TwoTabs();
+
+        var saved = await Saved(await PutSchedules(client, """{"schedules":[]}"""));
+
+        Assert.Equal([a, b], saved);
+    }
+
+    // A sample of each mistake; ScheduleRulesTests covers every rule. Errors name the tab's place in the save.
+    [Theory]
+    [InlineData("""{"name":"","start":"2026-11-16","cycleLength":7}""", "schedules[0].name")]
+    [InlineData("""{"start":"2026-11-16","cycleLength":7}""", "schedules[0].name")]
+    [InlineData("""{"name":"Twenty-one characters","start":"2026-11-16","cycleLength":7}""", "schedules[0].name")]
+    [InlineData("""{"name":"Zero","start":"2026-11-16","cycleLength":0}""", "schedules[0].cycleLength")]
+    [InlineData("""{"name":"Too long","start":"2026-11-16","cycleLength":367}""", "schedules[0].cycleLength")]
+    [InlineData("""{"name":"No start","cycleLength":7}""", "schedules[0].start")]
+    public async Task An_invalid_new_tab_is_400_naming_the_field_and_saves_nothing(string item, string field)
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+
+        var response = await PutSchedules(client, Save(item));
+
+        await AssertValidationError(response, field);
+        Assert.Empty(await ListSchedules(client));
+    }
+
+    [Fact]
+    public async Task One_invalid_tab_rejects_the_whole_save()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+
+        var response = await PutSchedules(client, Save(
+            """{"name":"Fine","start":"2026-11-16","cycleLength":7}""",
+            """{"name":"","start":"2026-11-16","cycleLength":7}"""));
+
+        await AssertValidationError(response, "schedules[1].name");
+        Assert.Empty(await ListSchedules(client));
+    }
+
+    private static string NewTabs(int count) =>
+        Save([.. Enumerable.Range(1, count).Select(i => $$"""{"name":"Tab {{i}}","start":"2026-11-16","cycleLength":7}""")]);
+
+    [Fact]
+    public async Task A_sixth_active_tab_is_400_and_saves_nothing()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        await Saved(await PutSchedules(client, NewTabs(5)));
+
+        var response = await PutSchedules(client, NewTab("Sixth", "2026-11-16", 7));
+
+        await AssertValidationError(response, "schedules");
+        Assert.Equal(5, (await ListSchedules(client)).Count);
+    }
+
+    [Fact]
+    public async Task Deleted_tabs_do_not_count_toward_the_limit()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var five = await Saved(await PutSchedules(client, NewTabs(5)));
+
+        var saved = await Saved(await PutSchedules(client, Save(
+            DeleteItem(five[0]),
+            """{"name":"Replacement","start":"2026-11-16","cycleLength":7}""")));
+
+        Assert.Equal(["Tab 2", "Tab 3", "Tab 4", "Tab 5", "Replacement"], saved.Select(s => s.Name));
+    }
+
+    // Two saves racing to add a tab could pick the same next position; the database refuses the second.
+    // (The endpoint turns that refusal into a 409; the race itself can't be staged reliably in a test.)
+    [Fact]
+    public async Task Two_active_tabs_cannot_share_a_position()
+    {
+        var (_, a, b) = await TwoTabs();
+        await using var db = DatabaseFixture.CreateDbContext();
+
+        var error = await Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlAsync(
+            $"UPDATE habits.schedules SET position = (SELECT position FROM habits.schedules WHERE id = {a.Id}) WHERE id = {b.Id}",
+            Ct));
+
+        Assert.Equal(PostgresErrorCodes.UniqueViolation, error.SqlState);
     }
 }
