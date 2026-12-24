@@ -134,6 +134,90 @@ namespace HabitsApp.Api.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("HabitsApp.Api.Schedules.Schedule", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<short>("Position")
+                        .HasColumnType("smallint")
+                        .HasColumnName("position");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_schedules");
+
+                    b.HasIndex(new[] { "UserId" }, "ix_schedules_user_id");
+
+                    b.HasIndex(new[] { "UserId", "Position" }, "ux_schedules_user_id_position_active")
+                        .IsUnique()
+                        .HasFilter("deleted_at IS NULL");
+
+                    b.ToTable("schedules", "habits");
+                });
+
+            modelBuilder.Entity("HabitsApp.Api.Schedules.ScheduleVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<short>("CycleLengthDays")
+                        .HasColumnType("smallint")
+                        .HasColumnName("cycle_length_days");
+
+                    b.Property<DateOnly>("EffectiveFrom")
+                        .HasColumnType("date")
+                        .HasColumnName("effective_from");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<Guid?>("ParentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("parent_id");
+
+                    b.Property<Guid>("ScheduleId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("schedule_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_schedule_versions");
+
+                    b.HasIndex(new[] { "ParentId" }, "ix_schedule_versions_parent_id");
+
+                    b.HasIndex(new[] { "ScheduleId", "EffectiveFrom" }, "ux_schedule_versions_schedule_id_effective_from")
+                        .IsUnique();
+
+                    b.ToTable("schedule_versions", "habits", t =>
+                        {
+                            t.HasCheckConstraint("ck_schedule_versions_cycle_length_days", "cycle_length_days BETWEEN 1 AND 366");
+                        });
+                });
+
             modelBuilder.Entity("HabitsApp.Api.Habits.Habit", b =>
                 {
                     b.HasOne("HabitsApp.Api.Habits.Habit", null)
@@ -155,6 +239,32 @@ namespace HabitsApp.Api.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_habits_profiles_user_id");
+                });
+
+            modelBuilder.Entity("HabitsApp.Api.Schedules.Schedule", b =>
+                {
+                    b.HasOne("HabitsApp.Api.Profiles.Profile", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_schedules_profiles_user_id");
+                });
+
+            modelBuilder.Entity("HabitsApp.Api.Schedules.ScheduleVersion", b =>
+                {
+                    b.HasOne("HabitsApp.Api.Schedules.ScheduleVersion", null)
+                        .WithMany()
+                        .HasForeignKey("ParentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_schedule_versions_schedule_versions_parent_id");
+
+                    b.HasOne("HabitsApp.Api.Schedules.Schedule", null)
+                        .WithMany()
+                        .HasForeignKey("ScheduleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_schedule_versions_schedules_schedule_id");
                 });
 #pragma warning restore 612, 618
         }
