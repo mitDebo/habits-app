@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
 
 namespace HabitsApp.Api.IntegrationTests.Endpoints;
 
@@ -205,5 +206,111 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         var response = await PutSchedules(client, NewTab("Schedule 1", "2026-11-16", 7));
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    // ---- PUT /api/schedules: editing a tab ---------------------------------------------------
+
+    // An edit sends the tab's id, the version it was based on, and its full new state;
+    // "start" is the current cycle's first day after the edit.
+    private static string Edit(ScheduleBody tab, string name, string start, int cycleLength) =>
+        $$"""{"schedules":[{"id":"{{tab.Id}}","version":{{tab.Version}},"name":"{{name}}","start":"{{start}}","cycleLength":{{cycleLength}}}]}""";
+
+    private sealed record VersionRow(Guid Id, Guid? ParentId, string Name, DateOnly EffectiveFrom, int CycleLengthDays);
+
+    // Every version of a schedule, oldest first, read straight from the table (versions aren't part of the API).
+    private static async Task<List<VersionRow>> Versions(Guid scheduleId)
+    {
+        await using var db = DatabaseFixture.CreateDbContext();
+        return await db.Database.SqlQuery<VersionRow>($"""
+            SELECT id AS "Id", parent_id AS "ParentId", name AS "Name",
+                   effective_from AS "EffectiveFrom", cycle_length_days AS "CycleLengthDays"
+            FROM habits.schedule_versions WHERE schedule_id = {scheduleId}
+            ORDER BY effective_from
+            """).ToListAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_rename_mid_cycle_makes_a_new_version_from_this_cycles_first_day()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var tab = Assert.Single(await Saved(await PutSchedules(client, NewTab("Weekly", "2026-11-02", 7))));
+
+        var renamed = Assert.Single(await Saved(await PutSchedules(client, Edit(tab, "Work week", "2026-11-16", 7))));
+
+        Assert.Equal(tab.Id, renamed.Id);
+        Assert.Equal(2, renamed.Version);
+        Assert.Equal("Work week", renamed.Name);
+        Assert.Equal(new CycleBody(new(2026, 11, 16), new(2026, 11, 22)), renamed.CurrentCycle);
+        var versions = await Versions(tab.Id);
+        Assert.Equal(2, versions.Count);
+        Assert.Equal(("Weekly", new DateOnly(2026, 11, 2), 7), (versions[0].Name, versions[0].EffectiveFrom, versions[0].CycleLengthDays));
+        Assert.Equal(("Work week", new DateOnly(2026, 11, 16), 7), (versions[1].Name, versions[1].EffectiveFrom, versions[1].CycleLengthDays));
+        Assert.Equal(versions[0].Id, versions[1].ParentId);
+    }
+
+    [Fact]
+    public async Task A_length_change_mid_cycle_applies_from_this_cycles_first_day()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var tab = Assert.Single(await Saved(await PutSchedules(client, NewTab("Weekly", "2026-11-02", 7))));
+
+        var shorter = Assert.Single(await Saved(await PutSchedules(client, Edit(tab, "Weekly", "2026-11-16", 5))));
+
+        Assert.Equal(5, shorter.CycleLength);
+        Assert.Equal(new CycleBody(new(2026, 11, 16), new(2026, 11, 20)), shorter.CurrentCycle);
+        var versions = await Versions(tab.Id);
+        Assert.Equal([7, 5], versions.Select(v => v.CycleLengthDays));
+        Assert.Equal(new DateOnly(2026, 11, 2), versions[0].EffectiveFrom);
+    }
+
+    // One version per cycle: a second save in the same cycle changes that cycle's version.
+    [Fact]
+    public async Task A_second_edit_in_the_same_cycle_updates_that_cycles_version_in_place()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var tab = Assert.Single(await Saved(await PutSchedules(client, NewTab("Weekly", "2026-11-02", 7))));
+        var first = Assert.Single(await Saved(await PutSchedules(client, Edit(tab, "Work week", "2026-11-16", 7))));
+
+        var second = Assert.Single(await Saved(await PutSchedules(client, Edit(first, "Office", "2026-11-16", 7))));
+
+        Assert.Equal(3, second.Version);
+        Assert.Equal("Office", second.Name);
+        Assert.Equal(["Weekly", "Office"], (await Versions(tab.Id)).Select(v => v.Name));
+    }
+
+    [Fact]
+    public async Task Edits_in_different_cycles_each_make_their_own_version()
+    {
+        Today(2026, 11, 10);
+        var client = await NewUser();
+        var tab = Assert.Single(await Saved(await PutSchedules(client, NewTab("Weekly", "2026-11-02", 7))));
+        var inSecondWeek = Assert.Single(await Saved(await PutSchedules(client, Edit(tab, "Week 2", "2026-11-09", 7))));
+
+        Today(2026, 11, 18);
+        await Saved(await PutSchedules(client, Edit(inSecondWeek, "Week 3", "2026-11-16", 7)));
+
+        var versions = await Versions(tab.Id);
+        Assert.Equal(["Weekly", "Week 2", "Week 3"], versions.Select(v => v.Name));
+        Assert.Equal(new DateOnly[] { new(2026, 11, 2), new(2026, 11, 9), new(2026, 11, 16) }, versions.Select(v => v.EffectiveFrom));
+        Assert.Equal(new Guid?[] { null, versions[0].Id, versions[1].Id }, versions.Select(v => v.ParentId));
+    }
+
+    // Until a schedule starts, its first cycle is the one being edited, so the first version changes in place.
+    [Fact]
+    public async Task Editing_a_schedule_that_has_not_started_updates_its_first_version()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var tab = Assert.Single(await Saved(await PutSchedules(client, NewTab("Later", "2026-11-30", 7))));
+
+        var edited = Assert.Single(await Saved(await PutSchedules(client, Edit(tab, "December", "2026-11-30", 7))));
+
+        Assert.Equal(2, edited.Version);
+        Assert.False(edited.Started);
+        var version = Assert.Single(await Versions(tab.Id));
+        Assert.Equal(("December", new DateOnly(2026, 11, 30)), (version.Name, version.EffectiveFrom));
     }
 }
