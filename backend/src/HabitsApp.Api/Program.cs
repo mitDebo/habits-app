@@ -2,6 +2,7 @@ using HabitsApp.Api.Data;
 using HabitsApp.Api.Data.HealthChecks;
 using HabitsApp.Api.Habits;
 using HabitsApp.Api.Profiles;
+using HabitsApp.Api.Schedules;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
@@ -51,6 +52,7 @@ app.MapHealthChecks("/api/health").AllowAnonymous();
 
 app.MapProfileEndpoints();
 app.MapHabitEndpoints();
+app.MapScheduleEndpoints();
 
 app.Run();
 
