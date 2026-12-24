@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Text;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
 
 namespace HabitsApp.Api.IntegrationTests.Endpoints;
@@ -13,10 +12,8 @@ namespace HabitsApp.Api.IntegrationTests.Endpoints;
 //                    { "id", "version", "name", "start", "cycleLength" },     ← edit
 //                    { "id", "version", "deleted": true } ] }                 ← delete
 // and answers with the full list, exactly like GET. "Today" is the profile's (America/New_York).
-public class ScheduleEndpointsTests(HabitsApiFactory factory) : IClassFixture<HabitsApiFactory>
+public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
 {
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
-
     private sealed record CycleBody(DateOnly First, DateOnly Last);
 
     private sealed record ScheduleBody(
@@ -24,19 +21,10 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : IClassFixture<Ha
 
     // Noon in New York on the given day, so "today" for the profile is that day.
     private void Today(int year, int month, int day) =>
-        factory.Clock.Set(new DateTimeOffset(year, month, day, 17, 0, 0, TimeSpan.Zero));
-
-    // A signed-in user who has been through first visit (POST /api/me).
-    private async Task<HttpClient> NewUser()
-    {
-        var client = factory.CreateClientFor(Guid.NewGuid());
-        var response = await client.PostAsJsonAsync("/api/me", new { timeZone = "America/New_York" }, Ct);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return client;
-    }
+        Factory.Clock.Set(new DateTimeOffset(year, month, day, 17, 0, 0, TimeSpan.Zero));
 
     private static Task<HttpResponseMessage> PutSchedules(HttpClient client, string json) =>
-        client.PutAsync("/api/schedules", new StringContent(json, Encoding.UTF8, "application/json"), Ct);
+        SendJson(client, HttpMethod.Put, "/api/schedules", json);
 
     private static async Task<List<ScheduleBody>> Saved(HttpResponseMessage response)
     {
@@ -141,7 +129,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : IClassFixture<Ha
         foreach (var name in new[] { "First", "Second", "Third" })
         {
             await Saved(await PutSchedules(client, NewTab(name, "2026-11-16", 7)));
-            factory.Clock.Advance(TimeSpan.FromMinutes(1));
+            Factory.Clock.Advance(TimeSpan.FromMinutes(1));
         }
 
         var names = (await ListSchedules(client)).Select(s => s.Name);
@@ -183,7 +171,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : IClassFixture<Ha
     [Fact]
     public async Task Get_without_a_token_is_401()
     {
-        var response = await factory.CreateClient().GetAsync("/api/schedules", Ct);
+        var response = await Factory.CreateClient().GetAsync("/api/schedules", Ct);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -191,7 +179,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : IClassFixture<Ha
     [Fact]
     public async Task Put_without_a_token_is_401()
     {
-        var response = await PutSchedules(factory.CreateClient(), NewTab("Schedule 1", "2026-11-16", 7));
+        var response = await PutSchedules(Factory.CreateClient(), NewTab("Schedule 1", "2026-11-16", 7));
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -200,7 +188,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : IClassFixture<Ha
     [Fact]
     public async Task Get_before_the_profile_exists_is_404()
     {
-        var client = factory.CreateClientFor(Guid.NewGuid());
+        var client = UserWithoutProfile();
 
         var response = await client.GetAsync("/api/schedules", Ct);
 
@@ -210,7 +198,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : IClassFixture<Ha
     [Fact]
     public async Task Put_before_the_profile_exists_is_404()
     {
-        var client = factory.CreateClientFor(Guid.NewGuid());
+        var client = UserWithoutProfile();
 
         var response = await PutSchedules(client, NewTab("Schedule 1", "2026-11-16", 7));
 
