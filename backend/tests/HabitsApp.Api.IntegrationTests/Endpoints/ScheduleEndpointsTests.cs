@@ -6,11 +6,11 @@ using Npgsql;
 
 namespace HabitsApp.Api.IntegrationTests.Endpoints;
 
-// Spec: v1-test-scenarios / slice 3 — schedules: tabs, start & length.
+// Spec: v1-test-scenarios / slice 3 — schedules: schedules, start & length.
 // GET returns active schedules, oldest first:
 //   { "id", "version", "name", "cycleLength", "currentCycle": { "first", "last" }, "started" }
 // PUT (edit-mode Save) sends only the changed schedules:
-//   { "schedules": [ { "name", "start", "cycleLength" },                      ← new tab
+//   { "schedules": [ { "name", "start", "cycleLength" },                      ← new schedule
 //                    { "id", "version", "name", "start", "cycleLength" },     ← edit
 //                    { "id", "version", "deleted": true } ] }                 ← delete
 // and answers with the full list, exactly like GET. "Today" is the profile's (America/New_York).
@@ -41,7 +41,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         return (await response.Content.ReadFromJsonAsync<List<ScheduleBody>>(Ct))!;
     }
 
-    private static string NewTab(string name, string start, int cycleLength) =>
+    private static string NewSchedule(string name, string start, int cycleLength) =>
         $$"""{"schedules":[{"name":"{{name}}","start":"{{start}}","cycleLength":{{cycleLength}}}]}""";
 
     // ---- GET /api/schedules ----------------------------------------------------------------
@@ -54,15 +54,15 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Assert.Empty(await ListSchedules(client));
     }
 
-    // ---- PUT /api/schedules: creating tabs -------------------------------------------------
+    // ---- PUT /api/schedules: creating schedules -------------------------------------------------
 
     [Fact]
-    public async Task A_new_tab_is_created_and_then_listed()
+    public async Task A_new_schedule_is_created_and_then_listed()
     {
         Today(2026, 11, 18);
         var client = await NewUser();
 
-        var saved = Assert.Single(await Saved(await PutSchedules(client, NewTab("Schedule 1", "2026-11-16", 7))));
+        var saved = Assert.Single(await Saved(await PutSchedules(client, NewSchedule("Schedule 1", "2026-11-16", 7))));
 
         Assert.NotEqual(Guid.Empty, saved.Id);
         Assert.Equal(1, saved.Version);
@@ -80,7 +80,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Today(2026, 11, 18);
         var client = await NewUser();
 
-        var saved = Assert.Single(await Saved(await PutSchedules(client, NewTab("Weekly", "2026-11-02", 7))));
+        var saved = Assert.Single(await Saved(await PutSchedules(client, NewSchedule("Weekly", "2026-11-02", 7))));
 
         Assert.Equal(new CycleBody(new(2026, 11, 16), new(2026, 11, 22)), saved.CurrentCycle);
         Assert.True(saved.Started);
@@ -93,7 +93,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Today(2026, 6, 13);
         var client = await NewUser();
 
-        var saved = Assert.Single(await Saved(await PutSchedules(client, NewTab("Nine", "2026-06-04", 9))));
+        var saved = Assert.Single(await Saved(await PutSchedules(client, NewSchedule("Nine", "2026-06-04", 9))));
 
         Assert.Equal(new CycleBody(new(2026, 6, 13), new(2026, 6, 21)), saved.CurrentCycle);
     }
@@ -104,7 +104,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Today(2026, 11, 18);
         var client = await NewUser();
 
-        var saved = Assert.Single(await Saved(await PutSchedules(client, NewTab("Later", "2026-11-30", 7))));
+        var saved = Assert.Single(await Saved(await PutSchedules(client, NewSchedule("Later", "2026-11-30", 7))));
 
         Assert.Equal(new CycleBody(new(2026, 11, 30), new(2026, 12, 6)), saved.CurrentCycle);
         Assert.False(saved.Started);
@@ -117,20 +117,20 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Today(2026, 11, 18);
         var client = await NewUser();
 
-        var saved = Assert.Single(await Saved(await PutSchedules(client, NewTab("Today", "2026-11-18", 7))));
+        var saved = Assert.Single(await Saved(await PutSchedules(client, NewSchedule("Today", "2026-11-18", 7))));
 
         Assert.Equal(new CycleBody(new(2026, 11, 18), new(2026, 11, 24)), saved.CurrentCycle);
         Assert.True(saved.Started);
     }
 
     [Fact]
-    public async Task Tabs_are_listed_oldest_first()
+    public async Task Schedules_are_listed_oldest_first()
     {
         Today(2026, 11, 18);
         var client = await NewUser();
         foreach (var name in new[] { "First", "Second", "Third" })
         {
-            await Saved(await PutSchedules(client, NewTab(name, "2026-11-16", 7)));
+            await Saved(await PutSchedules(client, NewSchedule(name, "2026-11-16", 7)));
             Factory.Clock.Advance(TimeSpan.FromMinutes(1));
         }
 
@@ -140,7 +140,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     }
 
     [Fact]
-    public async Task Several_new_tabs_in_one_save_keep_the_order_sent()
+    public async Task Several_new_schedules_in_one_save_keep_the_order_sent()
     {
         Today(2026, 11, 18);
         var client = await NewUser();
@@ -162,14 +162,14 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Today(2026, 11, 18);
         var alice = await NewUser();
         var bob = await NewUser();
-        var aliceTab = Assert.Single(await Saved(await PutSchedules(alice, NewTab("Alice's", "2026-11-16", 7))));
+        var aliceSchedule = Assert.Single(await Saved(await PutSchedules(alice, NewSchedule("Alice's", "2026-11-16", 7))));
 
-        var bobsSave = await Saved(await PutSchedules(bob, NewTab("Bob's", "2026-11-16", 7)));
+        var bobsSave = await Saved(await PutSchedules(bob, NewSchedule("Bob's", "2026-11-16", 7)));
 
         // Assert.Equal compares whole sequences: exactly these ids, nothing extra.
-        var bobTab = Assert.Single(bobsSave);
-        Assert.Equal([aliceTab.Id], (await ListSchedules(alice)).Select(s => s.Id));
-        Assert.Equal([bobTab.Id], (await ListSchedules(bob)).Select(s => s.Id));
+        var bobSchedule = Assert.Single(bobsSave);
+        Assert.Equal([aliceSchedule.Id], (await ListSchedules(alice)).Select(s => s.Id));
+        Assert.Equal([bobSchedule.Id], (await ListSchedules(bob)).Select(s => s.Id));
     }
 
     [Fact]
@@ -183,7 +183,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     [Fact]
     public async Task Put_without_a_token_is_401()
     {
-        var response = await PutSchedules(Factory.CreateClient(), NewTab("Schedule 1", "2026-11-16", 7));
+        var response = await PutSchedules(Factory.CreateClient(), NewSchedule("Schedule 1", "2026-11-16", 7));
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -204,17 +204,17 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     {
         var client = UserWithoutProfile();
 
-        var response = await PutSchedules(client, NewTab("Schedule 1", "2026-11-16", 7));
+        var response = await PutSchedules(client, NewSchedule("Schedule 1", "2026-11-16", 7));
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
-    // ---- PUT /api/schedules: editing a tab ---------------------------------------------------
+    // ---- PUT /api/schedules: editing a schedule ---------------------------------------------------
 
-    // An edit sends the tab's id, the version it was based on, and its full new state;
+    // An edit sends the schedule's id, the version it was based on, and its full new state;
     // "start" is the current cycle's first day after the edit.
-    private static string Edit(ScheduleBody tab, string name, string start, int cycleLength) =>
-        $$"""{"schedules":[{"id":"{{tab.Id}}","version":{{tab.Version}},"name":"{{name}}","start":"{{start}}","cycleLength":{{cycleLength}}}]}""";
+    private static string Edit(ScheduleBody schedule, string name, string start, int cycleLength) =>
+        $$"""{"schedules":[{"id":"{{schedule.Id}}","version":{{schedule.Version}},"name":"{{name}}","start":"{{start}}","cycleLength":{{cycleLength}}}]}""";
 
     private sealed record VersionRow(Guid Id, Guid? ParentId, string Name, DateOnly EffectiveFrom, int CycleLengthDays);
 
@@ -235,15 +235,15 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     {
         Today(2026, 11, 18);
         var client = await NewUser();
-        var tab = Assert.Single(await Saved(await PutSchedules(client, NewTab("Weekly", "2026-11-02", 7))));
+        var schedule = Assert.Single(await Saved(await PutSchedules(client, NewSchedule("Weekly", "2026-11-02", 7))));
 
-        var renamed = Assert.Single(await Saved(await PutSchedules(client, Edit(tab, "Work week", "2026-11-16", 7))));
+        var renamed = Assert.Single(await Saved(await PutSchedules(client, Edit(schedule, "Work week", "2026-11-16", 7))));
 
-        Assert.Equal(tab.Id, renamed.Id);
+        Assert.Equal(schedule.Id, renamed.Id);
         Assert.Equal(2, renamed.Version);
         Assert.Equal("Work week", renamed.Name);
         Assert.Equal(new CycleBody(new(2026, 11, 16), new(2026, 11, 22)), renamed.CurrentCycle);
-        var versions = await Versions(tab.Id);
+        var versions = await Versions(schedule.Id);
         Assert.Equal(2, versions.Count);
         Assert.Equal(("Weekly", new DateOnly(2026, 11, 2), 7), (versions[0].Name, versions[0].EffectiveFrom, versions[0].CycleLengthDays));
         Assert.Equal(("Work week", new DateOnly(2026, 11, 16), 7), (versions[1].Name, versions[1].EffectiveFrom, versions[1].CycleLengthDays));
@@ -255,13 +255,13 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     {
         Today(2026, 11, 18);
         var client = await NewUser();
-        var tab = Assert.Single(await Saved(await PutSchedules(client, NewTab("Weekly", "2026-11-02", 7))));
+        var schedule = Assert.Single(await Saved(await PutSchedules(client, NewSchedule("Weekly", "2026-11-02", 7))));
 
-        var shorter = Assert.Single(await Saved(await PutSchedules(client, Edit(tab, "Weekly", "2026-11-16", 5))));
+        var shorter = Assert.Single(await Saved(await PutSchedules(client, Edit(schedule, "Weekly", "2026-11-16", 5))));
 
         Assert.Equal(5, shorter.CycleLength);
         Assert.Equal(new CycleBody(new(2026, 11, 16), new(2026, 11, 20)), shorter.CurrentCycle);
-        var versions = await Versions(tab.Id);
+        var versions = await Versions(schedule.Id);
         Assert.Equal([7, 5], versions.Select(v => v.CycleLengthDays));
         Assert.Equal(new DateOnly(2026, 11, 2), versions[0].EffectiveFrom);
     }
@@ -272,14 +272,14 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     {
         Today(2026, 11, 18);
         var client = await NewUser();
-        var tab = Assert.Single(await Saved(await PutSchedules(client, NewTab("Weekly", "2026-11-02", 7))));
-        var first = Assert.Single(await Saved(await PutSchedules(client, Edit(tab, "Work week", "2026-11-16", 7))));
+        var schedule = Assert.Single(await Saved(await PutSchedules(client, NewSchedule("Weekly", "2026-11-02", 7))));
+        var first = Assert.Single(await Saved(await PutSchedules(client, Edit(schedule, "Work week", "2026-11-16", 7))));
 
         var second = Assert.Single(await Saved(await PutSchedules(client, Edit(first, "Office", "2026-11-16", 7))));
 
         Assert.Equal(3, second.Version);
         Assert.Equal("Office", second.Name);
-        Assert.Equal(["Weekly", "Office"], (await Versions(tab.Id)).Select(v => v.Name));
+        Assert.Equal(["Weekly", "Office"], (await Versions(schedule.Id)).Select(v => v.Name));
     }
 
     [Fact]
@@ -287,13 +287,13 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     {
         Today(2026, 11, 10);
         var client = await NewUser();
-        var tab = Assert.Single(await Saved(await PutSchedules(client, NewTab("Weekly", "2026-11-02", 7))));
-        var inSecondWeek = Assert.Single(await Saved(await PutSchedules(client, Edit(tab, "Week 2", "2026-11-09", 7))));
+        var schedule = Assert.Single(await Saved(await PutSchedules(client, NewSchedule("Weekly", "2026-11-02", 7))));
+        var inSecondWeek = Assert.Single(await Saved(await PutSchedules(client, Edit(schedule, "Week 2", "2026-11-09", 7))));
 
         Today(2026, 11, 18);
         await Saved(await PutSchedules(client, Edit(inSecondWeek, "Week 3", "2026-11-16", 7)));
 
-        var versions = await Versions(tab.Id);
+        var versions = await Versions(schedule.Id);
         Assert.Equal(["Weekly", "Week 2", "Week 3"], versions.Select(v => v.Name));
         Assert.Equal(new DateOnly[] { new(2026, 11, 2), new(2026, 11, 9), new(2026, 11, 16) }, versions.Select(v => v.EffectiveFrom));
         Assert.Equal(new Guid?[] { null, versions[0].Id, versions[1].Id }, versions.Select(v => v.ParentId));
@@ -305,81 +305,81 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     {
         Today(2026, 11, 18);
         var client = await NewUser();
-        var tab = Assert.Single(await Saved(await PutSchedules(client, NewTab("Later", "2026-11-30", 7))));
+        var schedule = Assert.Single(await Saved(await PutSchedules(client, NewSchedule("Later", "2026-11-30", 7))));
 
-        var edited = Assert.Single(await Saved(await PutSchedules(client, Edit(tab, "December", "2026-11-30", 7))));
+        var edited = Assert.Single(await Saved(await PutSchedules(client, Edit(schedule, "December", "2026-11-30", 7))));
 
         Assert.Equal(2, edited.Version);
         Assert.False(edited.Started);
-        var version = Assert.Single(await Versions(tab.Id));
+        var version = Assert.Single(await Versions(schedule.Id));
         Assert.Equal(("December", new DateOnly(2026, 11, 30)), (version.Name, version.EffectiveFrom));
     }
 
     // ---- PUT /api/schedules: moving the start -----------------------------------------------
-    // Today is Wed 18 Nov; the weekly tab is anchored Mon 2 Nov, so its current cycle is Mon 16 – Sun 22.
+    // Today is Wed 18 Nov; the weekly schedule is anchored Mon 2 Nov, so its current cycle is Mon 16 – Sun 22.
 
-    private async Task<(HttpClient Client, ScheduleBody Tab)> WeeklyTabFromMon2Nov()
+    private async Task<(HttpClient Client, ScheduleBody Schedule)> WeeklyScheduleFromMon2Nov()
     {
         Today(2026, 11, 18);
         var client = await NewUser();
-        var tab = Assert.Single(await Saved(await PutSchedules(client, NewTab("Weekly", "2026-11-02", 7))));
-        return (client, tab);
+        var schedule = Assert.Single(await Saved(await PutSchedules(client, NewSchedule("Weekly", "2026-11-02", 7))));
+        return (client, schedule);
     }
 
     // Mon 16 → Tue 17: the new version starts Tue 17; Mon 16 stays with the old version as a 1-day leftover.
     [Fact]
     public async Task Moving_the_start_later_makes_a_new_version_from_the_new_start()
     {
-        var (client, tab) = await WeeklyTabFromMon2Nov();
+        var (client, schedule) = await WeeklyScheduleFromMon2Nov();
 
-        var moved = Assert.Single(await Saved(await PutSchedules(client, Edit(tab, "Weekly", "2026-11-17", 7))));
+        var moved = Assert.Single(await Saved(await PutSchedules(client, Edit(schedule, "Weekly", "2026-11-17", 7))));
 
         Assert.Equal(2, moved.Version);
         Assert.Equal(new CycleBody(new(2026, 11, 17), new(2026, 11, 23)), moved.CurrentCycle);
         Assert.Equal(new DateOnly[] { new(2026, 11, 2), new(2026, 11, 17) },
-            (await Versions(tab.Id)).Select(v => v.EffectiveFrom));
+            (await Versions(schedule.Id)).Select(v => v.EffectiveFrom));
     }
 
     // Mon 16 → Thu 19, past today: the leftover days (Mon 16 – Wed 18) stay with the old version,
-    // but the tab shows the upcoming version, with its new name and first cycle, as not started yet.
+    // but the schedule shows the upcoming version, with its new name and first cycle, as not started yet.
     [Fact]
     public async Task Moving_the_start_past_today_shows_the_upcoming_version()
     {
-        var (client, tab) = await WeeklyTabFromMon2Nov();
+        var (client, schedule) = await WeeklyScheduleFromMon2Nov();
 
-        var moved = Assert.Single(await Saved(await PutSchedules(client, Edit(tab, "Renamed", "2026-11-19", 7))));
+        var moved = Assert.Single(await Saved(await PutSchedules(client, Edit(schedule, "Renamed", "2026-11-19", 7))));
 
         Assert.Equal(new CycleBody(new(2026, 11, 19), new(2026, 11, 25)), moved.CurrentCycle);
         Assert.Equal("Renamed", moved.Name);
         Assert.False(moved.Started);
         Assert.Equal(moved, Assert.Single(await ListSchedules(client)));
         Assert.Equal(new DateOnly[] { new(2026, 11, 2), new(2026, 11, 19) },
-            (await Versions(tab.Id)).Select(v => v.EffectiveFrom));
+            (await Versions(schedule.Id)).Select(v => v.EffectiveFrom));
     }
 
     // Mon 16 → Sat 14: the new start takes over the previous cycle's last two days.
     [Fact]
     public async Task Moving_the_start_earlier_takes_over_the_previous_cycles_last_days()
     {
-        var (client, tab) = await WeeklyTabFromMon2Nov();
+        var (client, schedule) = await WeeklyScheduleFromMon2Nov();
 
-        var moved = Assert.Single(await Saved(await PutSchedules(client, Edit(tab, "Weekly", "2026-11-14", 7))));
+        var moved = Assert.Single(await Saved(await PutSchedules(client, Edit(schedule, "Weekly", "2026-11-14", 7))));
 
         Assert.Equal(new CycleBody(new(2026, 11, 14), new(2026, 11, 20)), moved.CurrentCycle);
         Assert.Equal(new DateOnly[] { new(2026, 11, 2), new(2026, 11, 14) },
-            (await Versions(tab.Id)).Select(v => v.EffectiveFrom));
+            (await Versions(schedule.Id)).Select(v => v.EffectiveFrom));
     }
 
     [Fact]
     public async Task The_start_cannot_move_earlier_than_the_previous_versions_start()
     {
-        var (client, tab) = await WeeklyTabFromMon2Nov();
+        var (client, schedule) = await WeeklyScheduleFromMon2Nov();
 
-        var response = await PutSchedules(client, Edit(tab, "Weekly", "2026-11-01", 7));
+        var response = await PutSchedules(client, Edit(schedule, "Weekly", "2026-11-01", 7));
 
         await AssertValidationError(response, "schedules[0].start");
         Assert.Equal([1], (await ListSchedules(client)).Select(s => s.Version));
-        Assert.Single(await Versions(tab.Id));
+        Assert.Single(await Versions(schedule.Id));
     }
 
     // Until a schedule starts, its first version is the one being edited, so the start just moves.
@@ -388,42 +388,42 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     {
         Today(2026, 11, 18);
         var client = await NewUser();
-        var tab = Assert.Single(await Saved(await PutSchedules(client, NewTab("Later", "2026-11-30", 7))));
+        var schedule = Assert.Single(await Saved(await PutSchedules(client, NewSchedule("Later", "2026-11-30", 7))));
 
-        var moved = Assert.Single(await Saved(await PutSchedules(client, Edit(tab, "Later", "2026-12-02", 7))));
+        var moved = Assert.Single(await Saved(await PutSchedules(client, Edit(schedule, "Later", "2026-12-02", 7))));
 
         Assert.Equal(new CycleBody(new(2026, 12, 2), new(2026, 12, 8)), moved.CurrentCycle);
         Assert.False(moved.Started);
-        Assert.Equal(new DateOnly(2026, 12, 2), Assert.Single(await Versions(tab.Id)).EffectiveFrom);
+        Assert.Equal(new DateOnly(2026, 12, 2), Assert.Single(await Versions(schedule.Id)).EffectiveFrom);
     }
 
     // ---- PUT /api/schedules: deleting, concurrency and limits -------------------------------
 
-    private static string EditItem(ScheduleBody tab, string name) =>
-        $$"""{"id":"{{tab.Id}}","version":{{tab.Version}},"name":"{{name}}","start":"{{tab.CurrentCycle.First:yyyy-MM-dd}}","cycleLength":{{tab.CycleLength}}}""";
+    private static string EditItem(ScheduleBody schedule, string name) =>
+        $$"""{"id":"{{schedule.Id}}","version":{{schedule.Version}},"name":"{{name}}","start":"{{schedule.CurrentCycle.First:yyyy-MM-dd}}","cycleLength":{{schedule.CycleLength}}}""";
 
-    private static string DeleteItem(ScheduleBody tab) =>
-        $$"""{"id":"{{tab.Id}}","version":{{tab.Version}},"deleted":true}""";
+    private static string DeleteItem(ScheduleBody schedule) =>
+        $$"""{"id":"{{schedule.Id}}","version":{{schedule.Version}},"deleted":true}""";
 
     private static string Save(params string[] items) => $$"""{"schedules":[{{string.Join(",", items)}}]}""";
 
-    private async Task<(HttpClient Client, ScheduleBody A, ScheduleBody B)> TwoTabs()
+    private async Task<(HttpClient Client, ScheduleBody A, ScheduleBody B)> TwoSchedules()
     {
         Today(2026, 11, 18);
         var client = await NewUser();
-        var tabs = await Saved(await PutSchedules(client, """
+        var schedules = await Saved(await PutSchedules(client, """
             {"schedules":[
               {"name":"A","start":"2026-11-16","cycleLength":7},
               {"name":"B","start":"2026-11-16","cycleLength":7}
             ]}
             """));
-        return (client, tabs[0], tabs[1]);
+        return (client, schedules[0], schedules[1]);
     }
 
     [Fact]
-    public async Task Deleting_a_tab_removes_it_and_keeps_its_history()
+    public async Task Deleting_a_schedule_removes_it_and_keeps_its_history()
     {
-        var (client, a, b) = await TwoTabs();
+        var (client, a, b) = await TwoSchedules();
 
         var saved = await Saved(await PutSchedules(client, Save(DeleteItem(a))));
 
@@ -432,25 +432,25 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Assert.Single(await Versions(a.Id));
     }
 
-    // All or nothing: one stale version rejects the whole save, including the other tab's change.
+    // All or nothing: one stale version rejects the whole save, including the other schedule's change.
     [Fact]
-    public async Task A_stale_version_on_any_tab_is_409_and_nothing_in_the_save_is_kept()
+    public async Task A_stale_version_on_any_schedule_is_409_and_nothing_in_the_save_is_kept()
     {
-        var (client, a, b) = await TwoTabs();
+        var (client, a, b) = await TwoSchedules();
         await Saved(await PutSchedules(client, Save(EditItem(a, "A renamed"))));   // a is now version 2
 
         var response = await PutSchedules(client, Save(EditItem(a, "A renamed again"), EditItem(b, "B renamed")));
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        var tabs = await ListSchedules(client);
-        Assert.Equal(["A renamed", "B"], tabs.Select(s => s.Name));
-        Assert.Equal([2, 1], tabs.Select(s => s.Version));
+        var schedules = await ListSchedules(client);
+        Assert.Equal(["A renamed", "B"], schedules.Select(s => s.Name));
+        Assert.Equal([2, 1], schedules.Select(s => s.Version));
     }
 
     [Fact]
     public async Task Deleting_with_a_stale_version_is_409()
     {
-        var (client, a, _) = await TwoTabs();
+        var (client, a, _) = await TwoSchedules();
         await Saved(await PutSchedules(client, Save(EditItem(a, "A renamed"))));
 
         var response = await PutSchedules(client, Save(DeleteItem(a)));
@@ -460,9 +460,9 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     }
 
     [Fact]
-    public async Task A_tab_left_out_of_the_save_keeps_its_version()
+    public async Task A_schedule_left_out_of_the_save_keeps_its_version()
     {
-        var (client, a, b) = await TwoTabs();
+        var (client, a, b) = await TwoSchedules();
 
         var saved = await Saved(await PutSchedules(client, Save(EditItem(a, "A renamed"))));
 
@@ -471,24 +471,24 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     }
 
     [Fact]
-    public async Task Someone_elses_tab_is_404_and_nothing_in_the_save_is_kept()
+    public async Task Someone_elses_schedule_is_404_and_nothing_in_the_save_is_kept()
     {
         Today(2026, 11, 18);
         var alice = await NewUser();
         var bob = await NewUser();
-        var alicesTab = Assert.Single(await Saved(await PutSchedules(alice, NewTab("Alice's", "2026-11-16", 7))));
+        var alicesSchedule = Assert.Single(await Saved(await PutSchedules(alice, NewSchedule("Alice's", "2026-11-16", 7))));
 
         var response = await PutSchedules(bob, Save(
             """{"name":"Bob's","start":"2026-11-16","cycleLength":7}""",
-            EditItem(alicesTab, "Taken")));
+            EditItem(alicesSchedule, "Taken")));
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Empty(await ListSchedules(bob));
-        Assert.Equal(alicesTab, Assert.Single(await ListSchedules(alice)));
+        Assert.Equal(alicesSchedule, Assert.Single(await ListSchedules(alice)));
     }
 
     [Fact]
-    public async Task A_tab_that_does_not_exist_is_404()
+    public async Task A_schedule_that_does_not_exist_is_404()
     {
         Today(2026, 11, 18);
         var client = await NewUser();
@@ -502,14 +502,14 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     [Fact]
     public async Task An_empty_save_changes_nothing()
     {
-        var (client, a, b) = await TwoTabs();
+        var (client, a, b) = await TwoSchedules();
 
         var saved = await Saved(await PutSchedules(client, """{"schedules":[]}"""));
 
         Assert.Equal([a, b], saved);
     }
 
-    // A sample of each mistake; ScheduleRulesTests covers every rule. Errors name the tab's place in the save.
+    // A sample of each mistake; ScheduleRulesTests covers every rule. Errors name the schedule's place in the save.
     [Theory]
     [InlineData("""{"name":"","start":"2026-11-16","cycleLength":7}""", "schedules[0].name")]
     [InlineData("""{"start":"2026-11-16","cycleLength":7}""", "schedules[0].name")]
@@ -517,7 +517,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     [InlineData("""{"name":"Zero","start":"2026-11-16","cycleLength":0}""", "schedules[0].cycleLength")]
     [InlineData("""{"name":"Too long","start":"2026-11-16","cycleLength":367}""", "schedules[0].cycleLength")]
     [InlineData("""{"name":"No start","cycleLength":7}""", "schedules[0].start")]
-    public async Task An_invalid_new_tab_is_400_naming_the_field_and_saves_nothing(string item, string field)
+    public async Task An_invalid_new_schedule_is_400_naming_the_field_and_saves_nothing(string item, string field)
     {
         Today(2026, 11, 18);
         var client = await NewUser();
@@ -529,7 +529,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     }
 
     [Fact]
-    public async Task One_invalid_tab_rejects_the_whole_save()
+    public async Task One_invalid_schedule_rejects_the_whole_save()
     {
         Today(2026, 11, 18);
         var client = await NewUser();
@@ -542,42 +542,42 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Assert.Empty(await ListSchedules(client));
     }
 
-    private static string NewTabs(int count) =>
-        Save([.. Enumerable.Range(1, count).Select(i => $$"""{"name":"Tab {{i}}","start":"2026-11-16","cycleLength":7}""")]);
+    private static string NewSchedules(int count) =>
+        Save([.. Enumerable.Range(1, count).Select(i => $$"""{"name":"Schedule {{i}}","start":"2026-11-16","cycleLength":7}""")]);
 
     [Fact]
-    public async Task A_sixth_active_tab_is_400_and_saves_nothing()
+    public async Task A_sixth_active_schedule_is_400_and_saves_nothing()
     {
         Today(2026, 11, 18);
         var client = await NewUser();
-        await Saved(await PutSchedules(client, NewTabs(5)));
+        await Saved(await PutSchedules(client, NewSchedules(5)));
 
-        var response = await PutSchedules(client, NewTab("Sixth", "2026-11-16", 7));
+        var response = await PutSchedules(client, NewSchedule("Sixth", "2026-11-16", 7));
 
         await AssertValidationError(response, "schedules");
         Assert.Equal(5, (await ListSchedules(client)).Count);
     }
 
     [Fact]
-    public async Task Deleted_tabs_do_not_count_toward_the_limit()
+    public async Task Deleted_schedules_do_not_count_toward_the_limit()
     {
         Today(2026, 11, 18);
         var client = await NewUser();
-        var five = await Saved(await PutSchedules(client, NewTabs(5)));
+        var five = await Saved(await PutSchedules(client, NewSchedules(5)));
 
         var saved = await Saved(await PutSchedules(client, Save(
             DeleteItem(five[0]),
             """{"name":"Replacement","start":"2026-11-16","cycleLength":7}""")));
 
-        Assert.Equal(["Tab 2", "Tab 3", "Tab 4", "Tab 5", "Replacement"], saved.Select(s => s.Name));
+        Assert.Equal(["Schedule 2", "Schedule 3", "Schedule 4", "Schedule 5", "Replacement"], saved.Select(s => s.Name));
     }
 
-    // Two saves racing to add a tab could pick the same next position; the database refuses the second.
+    // Two saves racing to add a schedule could pick the same next position; the database refuses the second.
     // (The endpoint turns that refusal into a 409; the race itself can't be staged reliably in a test.)
     [Fact]
-    public async Task Two_active_tabs_cannot_share_a_position()
+    public async Task Two_active_schedules_cannot_share_a_position()
     {
-        var (_, a, b) = await TwoTabs();
+        var (_, a, b) = await TwoSchedules();
         await using var db = DatabaseFixture.CreateDbContext();
 
         var error = await Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlAsync(

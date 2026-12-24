@@ -50,19 +50,19 @@ public class ScheduleRulesTests
         AssertInvalid(ScheduleRules.ValidateCycleLength(cycleLength), "cycleLength");
     }
 
-    // ---- number of tabs ----
+    // ---- number of schedules ----
 
     [Theory]
     [InlineData(1)]
     [InlineData(5)]
-    public void Up_to_5_active_tabs_are_allowed(int activeTabs)
+    public void Up_to_5_active_schedules_are_allowed(int activeSchedules)
     {
-        AssertValid(ScheduleRules.ValidateTabCount(activeTabs));
+        AssertValid(ScheduleRules.ValidateScheduleCount(activeSchedules));
     }
 
     [Fact]
-    public void A_sixth_active_tab_is_not()
+    public void A_sixth_active_schedule_is_not()
     {
-        AssertInvalid(ScheduleRules.ValidateTabCount(6), "schedules");
+        AssertInvalid(ScheduleRules.ValidateScheduleCount(6), "schedules");
     }
 }
