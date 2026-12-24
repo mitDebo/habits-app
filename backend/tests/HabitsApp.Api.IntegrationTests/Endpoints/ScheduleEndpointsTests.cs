@@ -437,13 +437,13 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     public async Task A_stale_version_on_any_tab_is_409_and_nothing_in_the_save_is_kept()
     {
         var (client, a, b) = await TwoTabs();
-        await Saved(await PutSchedules(client, Save(EditItem(a, "A2"))));   // a is now version 2
+        await Saved(await PutSchedules(client, Save(EditItem(a, "A renamed"))));   // a is now version 2
 
-        var response = await PutSchedules(client, Save(EditItem(a, "A3"), EditItem(b, "B2")));
+        var response = await PutSchedules(client, Save(EditItem(a, "A renamed again"), EditItem(b, "B renamed")));
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         var tabs = await ListSchedules(client);
-        Assert.Equal(["A2", "B"], tabs.Select(s => s.Name));
+        Assert.Equal(["A renamed", "B"], tabs.Select(s => s.Name));
         Assert.Equal([2, 1], tabs.Select(s => s.Version));
     }
 
@@ -451,7 +451,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     public async Task Deleting_with_a_stale_version_is_409()
     {
         var (client, a, _) = await TwoTabs();
-        await Saved(await PutSchedules(client, Save(EditItem(a, "A2"))));
+        await Saved(await PutSchedules(client, Save(EditItem(a, "A renamed"))));
 
         var response = await PutSchedules(client, Save(DeleteItem(a)));
 
@@ -464,7 +464,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     {
         var (client, a, b) = await TwoTabs();
 
-        var saved = await Saved(await PutSchedules(client, Save(EditItem(a, "A2"))));
+        var saved = await Saved(await PutSchedules(client, Save(EditItem(a, "A renamed"))));
 
         Assert.Equal([2, 1], saved.Select(s => s.Version));
         Assert.Equal(b, saved[1]);
