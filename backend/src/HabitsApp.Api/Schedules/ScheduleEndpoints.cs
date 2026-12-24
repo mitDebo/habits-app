@@ -59,64 +59,104 @@ public static class ScheduleEndpoints
             return Results.NotFound();
 
         var changes = body.Schedules ?? [];
-
-        // Edits and deletes arrive in chunks I5 and I6.
-        if (changes.Any(c => c.Id is not null))
-            return Results.StatusCode(StatusCodes.Status501NotImplemented);
-
-        var errors = new Dictionary<string, string[]>();
-        for (var i = 0; i < changes.Count; i++)
-            ValidateNew(changes[i], $"schedules[{i}]", errors);
-        if (errors.Count > 0)
-            return Results.ValidationProblem(errors);
-
-        var now = clock.GetUtcNow();
         var lastPosition = await db.Schedules
             .Where(s => s.UserId == profile.UserId)
             .MaxAsync(s => (short?)s.Position, ct) ?? (short)0;
+        var save = new PendingSave(db, profile.UserId, clock.GetUtcNow(), lastPosition);
 
-        foreach (var change in changes)
+        // Each change is checked and staged by its own kind. Nothing is written until every change is valid.
+        for (var i = 0; i < changes.Count; i++)
         {
-            var schedule = new Schedule
+            var change = changes[i];
+            var prefix = $"schedules[{i}]";
+            switch (KindOf(change))
             {
-                Id = Guid.CreateVersion7(),
-                UserId = profile.UserId,
-                Version = 1,
-                Position = ++lastPosition,
-                CreatedAt = now,
-            };
-            db.Schedules.Add(schedule);
-            db.ScheduleVersions.Add(new ScheduleVersion
-            {
-                Id = Guid.CreateVersion7(),
-                ScheduleId = schedule.Id,
-                Name = change.Name!.Trim(),
-                EffectiveFrom = change.Start!.Value,
-                CycleLengthDays = (short)change.CycleLength!.Value,
-                CreatedAt = now,
-            });
+                case ChangeKind.New:
+                    AddSchedule(save, change, prefix);
+                    break;
+                case ChangeKind.Edit:
+                    EditSchedule(save, change, prefix);
+                    break;
+                case ChangeKind.Delete:
+                    DeleteSchedule(save, change, prefix);
+                    break;
+            }
         }
-        await db.SaveChangesAsync(ct);
 
+        if (save.Errors.Count > 0)
+            return Results.ValidationProblem(save.Errors);
+
+        await db.SaveChangesAsync(ct);
         return Results.Ok(await Current(db, profile, clock, ct));
     }
 
-    // A new schedule needs a valid name, a start and a valid cycle length. Errors are keyed by its place
-    // in the request ("schedules[1].name").
-    private static void ValidateNew(ScheduleChange change, string prefix, Dictionary<string, string[]> errors)
+    private enum ChangeKind { New, Edit, Delete }
+
+    // No id: a new schedule. An id with "deleted": a delete. Any other id: an edit.
+    private static ChangeKind KindOf(ScheduleChange change) =>
+        change.Id is null ? ChangeKind.New
+        : change.Deleted ? ChangeKind.Delete
+        : ChangeKind.Edit;
+
+    // What one Save is building up: the changes staged so far and any errors, keyed "schedules[i].field".
+    private sealed class PendingSave(HabitsDbContext db, Guid userId, DateTimeOffset now, short lastPosition)
     {
-        foreach (var (field, messages) in ScheduleRules.ValidateName(change.Name?.Trim()))
-            errors[$"{prefix}.{field}"] = messages;
+        public HabitsDbContext Db { get; } = db;
+        public Guid UserId { get; } = userId;
+        public DateTimeOffset Now { get; } = now;
+        public Dictionary<string, string[]> Errors { get; } = new();
 
-        if (change.Start is null)
-            errors[$"{prefix}.start"] = ["A start date is required."];
+        // New schedules go after the highest active position, in the order sent.
+        public short NextPosition() => ++lastPosition;
 
-        if (change.CycleLength is not { } length)
-            errors[$"{prefix}.cycleLength"] = ["A cycle length is required."];
-        else
-            foreach (var (field, messages) in ScheduleRules.ValidateCycleLength(length))
-                errors[$"{prefix}.{field}"] = messages;
+        public void AddErrors(string prefix, IReadOnlyDictionary<string, string[]> errors)
+        {
+            foreach (var (field, messages) in errors)
+                Errors[$"{prefix}.{field}"] = messages;
+        }
     }
+
+    // A new schedule: version 1, the next position, and its first version from the given start.
+    private static void AddSchedule(PendingSave save, ScheduleChange change, string prefix)
+    {
+        var name = change.Name?.Trim();
+        save.AddErrors(prefix, ScheduleRules.ValidateName(name));
+        if (change.Start is null)
+            save.Errors[$"{prefix}.start"] = ["A start date is required."];
+        if (change.CycleLength is not { } length)
+            save.Errors[$"{prefix}.cycleLength"] = ["A cycle length is required."];
+        else
+            save.AddErrors(prefix, ScheduleRules.ValidateCycleLength(length));
+        if (save.Errors.Keys.Any(k => k.StartsWith(prefix + ".")))
+            return;
+
+        var schedule = new Schedule
+        {
+            Id = Guid.CreateVersion7(),
+            UserId = save.UserId,
+            Version = 1,
+            Position = save.NextPosition(),
+            CreatedAt = save.Now,
+        };
+        save.Db.Schedules.Add(schedule);
+        save.Db.ScheduleVersions.Add(new ScheduleVersion
+        {
+            Id = Guid.CreateVersion7(),
+            ScheduleId = schedule.Id,
+            Name = name!,
+            EffectiveFrom = change.Start!.Value,
+            CycleLengthDays = (short)change.CycleLength!.Value,
+            CreatedAt = save.Now,
+        });
+    }
+
+    // An edit: a new version from the current cycle (or that cycle's version updated in place). Chunk I5.
+    private static void EditSchedule(PendingSave save, ScheduleChange change, string prefix) =>
+        throw new NotImplementedException();
+
+    // A delete: the schedule is soft-deleted. Chunk I6.
+    private static void DeleteSchedule(PendingSave save, ScheduleChange change, string prefix) =>
+        throw new NotImplementedException();
 
     // Every active schedule as it stands today, oldest first.
     private static async Task<List<ScheduleResponse>> Current(
