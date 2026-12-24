@@ -313,4 +313,86 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         var version = Assert.Single(await Versions(tab.Id));
         Assert.Equal(("December", new DateOnly(2026, 11, 30)), (version.Name, version.EffectiveFrom));
     }
+
+    // ---- PUT /api/schedules: moving the start -----------------------------------------------
+    // Today is Wed 18 Nov; the weekly tab is anchored Mon 2 Nov, so its current cycle is Mon 16 – Sun 22.
+
+    private async Task<(HttpClient Client, ScheduleBody Tab)> WeeklyTabFromMon2Nov()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var tab = Assert.Single(await Saved(await PutSchedules(client, NewTab("Weekly", "2026-11-02", 7))));
+        return (client, tab);
+    }
+
+    // Mon 16 → Tue 17: the new version starts Tue 17; Mon 16 stays with the old version as a 1-day leftover.
+    [Fact]
+    public async Task Moving_the_start_later_makes_a_new_version_from_the_new_start()
+    {
+        var (client, tab) = await WeeklyTabFromMon2Nov();
+
+        var moved = Assert.Single(await Saved(await PutSchedules(client, Edit(tab, "Weekly", "2026-11-17", 7))));
+
+        Assert.Equal(2, moved.Version);
+        Assert.Equal(new CycleBody(new(2026, 11, 17), new(2026, 11, 23)), moved.CurrentCycle);
+        Assert.Equal(new DateOnly[] { new(2026, 11, 2), new(2026, 11, 17) },
+            (await Versions(tab.Id)).Select(v => v.EffectiveFrom));
+    }
+
+    // Mon 16 → Thu 19, past today: the leftover days (Mon 16 – Wed 18) stay with the old version,
+    // but the tab shows the upcoming version, with its new name and first cycle, as not started yet.
+    [Fact]
+    public async Task Moving_the_start_past_today_shows_the_upcoming_version()
+    {
+        var (client, tab) = await WeeklyTabFromMon2Nov();
+
+        var moved = Assert.Single(await Saved(await PutSchedules(client, Edit(tab, "Renamed", "2026-11-19", 7))));
+
+        Assert.Equal(new CycleBody(new(2026, 11, 19), new(2026, 11, 25)), moved.CurrentCycle);
+        Assert.Equal("Renamed", moved.Name);
+        Assert.False(moved.Started);
+        Assert.Equal(moved, Assert.Single(await ListSchedules(client)));
+        Assert.Equal(new DateOnly[] { new(2026, 11, 2), new(2026, 11, 19) },
+            (await Versions(tab.Id)).Select(v => v.EffectiveFrom));
+    }
+
+    // Mon 16 → Sat 14: the new start takes over the previous cycle's last two days.
+    [Fact]
+    public async Task Moving_the_start_earlier_takes_over_the_previous_cycles_last_days()
+    {
+        var (client, tab) = await WeeklyTabFromMon2Nov();
+
+        var moved = Assert.Single(await Saved(await PutSchedules(client, Edit(tab, "Weekly", "2026-11-14", 7))));
+
+        Assert.Equal(new CycleBody(new(2026, 11, 14), new(2026, 11, 20)), moved.CurrentCycle);
+        Assert.Equal(new DateOnly[] { new(2026, 11, 2), new(2026, 11, 14) },
+            (await Versions(tab.Id)).Select(v => v.EffectiveFrom));
+    }
+
+    [Fact]
+    public async Task The_start_cannot_move_earlier_than_the_previous_versions_start()
+    {
+        var (client, tab) = await WeeklyTabFromMon2Nov();
+
+        var response = await PutSchedules(client, Edit(tab, "Weekly", "2026-11-01", 7));
+
+        await AssertValidationError(response, "schedules[0].start");
+        Assert.Equal([1], (await ListSchedules(client)).Select(s => s.Version));
+        Assert.Single(await Versions(tab.Id));
+    }
+
+    // Until a schedule starts, its first version is the one being edited, so the start just moves.
+    [Fact]
+    public async Task Moving_the_start_of_a_schedule_that_has_not_started_moves_its_first_version()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var tab = Assert.Single(await Saved(await PutSchedules(client, NewTab("Later", "2026-11-30", 7))));
+
+        var moved = Assert.Single(await Saved(await PutSchedules(client, Edit(tab, "Later", "2026-12-02", 7))));
+
+        Assert.Equal(new CycleBody(new(2026, 12, 2), new(2026, 12, 8)), moved.CurrentCycle);
+        Assert.False(moved.Started);
+        Assert.Equal(new DateOnly(2026, 12, 2), Assert.Single(await Versions(tab.Id)).EffectiveFrom);
+    }
 }
