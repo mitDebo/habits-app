@@ -1,10 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Text;
 using System.Text.Json;
 using HabitsApp.Api.Habits;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
-using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 
 namespace HabitsApp.Api.IntegrationTests.Endpoints;
@@ -13,25 +11,14 @@ namespace HabitsApp.Api.IntegrationTests.Endpoints;
 // Request:  { "name": "...", "kind": "toggle" | "number" | "choice", "settings": { ... } }
 // Response: { "id", "kind", "name", "settings", "schedules" }; settings come back with defaults filled in
 // and unset optional fields left out. The detailed settings rules are unit-tested in HabitRulesTests.
-public class HabitEndpointsTests(HabitsApiFactory factory) : IClassFixture<HabitsApiFactory>
+public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
 {
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
-
     private sealed record HabitBody(Guid Id, string Kind, string Name, JsonElement Settings, JsonElement Schedules);
 
     private const string Toggle = """{"name":"Read","kind":"toggle","settings":{"mark":"✗"}}""";
 
-    // A signed-in user who has been through first visit (POST /api/me).
-    private async Task<HttpClient> NewUser(Guid? userId = null)
-    {
-        var client = factory.CreateClientFor(userId ?? Guid.NewGuid());
-        var response = await client.PostAsJsonAsync("/api/me", new { timeZone = "America/New_York" }, Ct);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return client;
-    }
-
     private static Task<HttpResponseMessage> PostHabit(HttpClient client, string json) =>
-        client.PostAsync("/api/habits", new StringContent(json, Encoding.UTF8, "application/json"), Ct);
+        SendJson(client, HttpMethod.Post, "/api/habits", json);
 
     private static async Task<HabitBody> Created(HttpResponseMessage response)
     {
@@ -139,16 +126,14 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : IClassFixture<Habit
 
         var response = await PostHabit(client, request);
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        var problem = await response.Content.ReadFromJsonAsync<HttpValidationProblemDetails>(Ct);
-        Assert.Contains(field, problem!.Errors.Keys);
+        await AssertValidationError(response, field);
         Assert.Empty(await ListHabits(client));
     }
 
     [Fact]
     public async Task Post_without_a_token_is_401()
     {
-        var response = await PostHabit(factory.CreateClient(), Toggle);
+        var response = await PostHabit(Factory.CreateClient(), Toggle);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -156,7 +141,7 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : IClassFixture<Habit
     [Fact]
     public async Task Post_before_the_profile_exists_is_404()
     {
-        var client = factory.CreateClientFor(Guid.NewGuid());
+        var client = UserWithoutProfile();
 
         var response = await PostHabit(client, Toggle);
 
@@ -235,9 +220,7 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : IClassFixture<Habit
 
         var response = await PostHabit(client, request);
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        var problem = await response.Content.ReadFromJsonAsync<HttpValidationProblemDetails>(Ct);
-        Assert.Contains(field, problem!.Errors.Keys);
+        await AssertValidationError(response, field);
         Assert.Empty(await ListHabits(client));
     }
 
@@ -298,9 +281,7 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : IClassFixture<Habit
 
         var response = await PostHabit(client, request);
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        var problem = await response.Content.ReadFromJsonAsync<HttpValidationProblemDetails>(Ct);
-        Assert.Contains(field, problem!.Errors.Keys);
+        await AssertValidationError(response, field);
         Assert.Empty(await ListHabits(client));
     }
 
@@ -342,12 +323,12 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : IClassFixture<Habit
     [Fact]
     public async Task Habits_are_listed_oldest_first()
     {
-        factory.Clock.Set(new DateTimeOffset(2026, 11, 18, 12, 0, 0, TimeSpan.Zero));
+        Factory.Clock.Set(new DateTimeOffset(2026, 11, 18, 12, 0, 0, TimeSpan.Zero));
         var client = await NewUser();
         foreach (var name in new[] { "First", "Second", "Third" })
         {
             await Created(await PostHabit(client, $$"""{"name":"{{name}}","kind":"toggle"}"""));
-            factory.Clock.Advance(TimeSpan.FromMinutes(1));
+            Factory.Clock.Advance(TimeSpan.FromMinutes(1));
         }
 
         var names = (await ListHabits(client)).Select(h => h.Name);
@@ -395,7 +376,7 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : IClassFixture<Habit
     [Fact]
     public async Task Get_without_a_token_is_401()
     {
-        var response = await factory.CreateClient().GetAsync("/api/habits", Ct);
+        var response = await Factory.CreateClient().GetAsync("/api/habits", Ct);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
