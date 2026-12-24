@@ -4,6 +4,7 @@ using HabitsApp.Api.Data;
 using HabitsApp.Api.Profiles;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace HabitsApp.Api.Schedules;
 
@@ -91,10 +92,36 @@ public static class ScheduleEndpoints
             }
         }
 
+        // All or nothing: any problem with any change rejects the whole save, and nothing staged is written.
+        if (save.NotFound)
+            return Results.NotFound();
+        if (save.Conflict)
+            return Results.Conflict();
+
+        var activeAfterSave = await db.Schedules.CountAsync(s => s.UserId == profile.UserId, ct)
+            + changes.Count(c => KindOf(c) == ChangeKind.New)
+            - changes.Count(c => KindOf(c) == ChangeKind.Delete);
+        save.AddErrors("schedules", ScheduleRules.ValidateScheduleCount(activeAfterSave), prefixField: false);
+
         if (save.Errors.Count > 0)
             return Results.ValidationProblem(save.Errors);
 
-        await db.SaveChangesAsync(ct);
+        // One SaveChanges is one transaction. A save that raced another one fails here instead of
+        // overwriting it: a version that changed underneath (EF's concurrency token), or two new
+        // schedules taking the same position (the unique index). Either way: 409, nothing written.
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Results.Conflict();
+        }
+        catch (DbUpdateException e) when (e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            return Results.Conflict();
+        }
+
         return Results.Ok(await Current(db, profile, clock, ct));
     }
 
@@ -126,13 +153,19 @@ public static class ScheduleEndpoints
         public List<ScheduleVersion> VersionsOf(Guid scheduleId) => [.. versions[scheduleId]];
         public Dictionary<string, string[]> Errors { get; } = new();
 
+        // A change named a schedule that isn't the user's (or doesn't exist): 404.
+        public bool NotFound { get; set; }
+
+        // A change was based on an out-of-date version of its schedule: 409.
+        public bool Conflict { get; set; }
+
         // New schedules go after the highest active position, in the order sent.
         public short NextPosition() => ++lastPosition;
 
-        public void AddErrors(string prefix, IReadOnlyDictionary<string, string[]> errors)
+        public void AddErrors(string prefix, IReadOnlyDictionary<string, string[]> errors, bool prefixField = true)
         {
             foreach (var (field, messages) in errors)
-                Errors[$"{prefix}.{field}"] = messages;
+                Errors[prefixField ? $"{prefix}.{field}" : field] = messages;
         }
     }
 
@@ -185,14 +218,14 @@ public static class ScheduleEndpoints
     //   day for a plain edit, or a moved start (later: the days before it stay with the old version;
     //   earlier: it takes over the previous cycle's last days).
     // A start can't move to or before the start of the version it follows.
-    // (Ownership, missing schedules and the version check arrive in chunk I6.)
     private static void EditSchedule(PendingSave save, ScheduleChange change, string prefix)
     {
+        if (ExistingSchedule(save, change, prefix) is not { } schedule)
+            return;
         var name = change.Name?.Trim();
         if (!ValidateState(save, change, name, prefix))
             return;
 
-        var schedule = save.Schedules[change.Id!.Value];
         var versions = save.VersionsOf(schedule.Id);
         var start = change.Start!.Value;
         var (inPlace, previous) = VersionToChange(versions, save.Today);
@@ -245,9 +278,38 @@ public static class ScheduleEndpoints
             : (null, current);
     }
 
-    // A delete: the schedule is soft-deleted. Chunk I6.
-    private static void DeleteSchedule(PendingSave save, ScheduleChange change, string prefix) =>
-        throw new NotImplementedException();
+    // A delete: the schedule is soft-deleted (gone from the list; its versions stay as history).
+    private static void DeleteSchedule(PendingSave save, ScheduleChange change, string prefix)
+    {
+        if (ExistingSchedule(save, change, prefix) is not { } schedule)
+            return;
+
+        schedule.DeletedAt = save.Now;
+        schedule.Version++;
+    }
+
+    // The user's schedule an edit or delete names, if it exists and the change was based on its current
+    // version. Otherwise null, with the save marked not found (someone else's or missing), as a conflict
+    // (stale version), or with an error (no version sent).
+    private static Schedule? ExistingSchedule(PendingSave save, ScheduleChange change, string prefix)
+    {
+        if (!save.Schedules.TryGetValue(change.Id!.Value, out var schedule))
+        {
+            save.NotFound = true;
+            return null;
+        }
+        if (change.Version is not { } version)
+        {
+            save.Errors[$"{prefix}.version"] = ["The version the change was based on is required."];
+            return null;
+        }
+        if (version != schedule.Version)
+        {
+            save.Conflict = true;
+            return null;
+        }
+        return schedule;
+    }
 
     // Every active schedule as it stands today, oldest first.
     private static async Task<List<ScheduleResponse>> Current(
