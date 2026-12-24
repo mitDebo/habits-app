@@ -62,7 +62,15 @@ public static class ScheduleEndpoints
         var lastPosition = await db.Schedules
             .Where(s => s.UserId == profile.UserId)
             .MaxAsync(s => (short?)s.Position, ct) ?? (short)0;
-        var save = new PendingSave(db, profile.UserId, clock.GetUtcNow(), lastPosition);
+        var now = clock.GetUtcNow();
+        var ids = changes.Where(c => c.Id is not null).Select(c => c.Id!.Value).ToList();
+        var existing = await db.Schedules
+            .Where(s => s.UserId == profile.UserId && ids.Contains(s.Id))
+            .ToDictionaryAsync(s => s.Id, ct);
+        var existingVersions = (await db.ScheduleVersions.Where(v => ids.Contains(v.ScheduleId)).ToListAsync(ct))
+            .ToLookup(v => v.ScheduleId);
+        var save = new PendingSave(db, profile.UserId, now, ProfileRules.Today(now, profile.TimeZone), lastPosition,
+            existing, existingVersions);
 
         // Each change is checked and staged by its own kind. Nothing is written until every change is valid.
         for (var i = 0; i < changes.Count; i++)
@@ -99,11 +107,23 @@ public static class ScheduleEndpoints
         : ChangeKind.Edit;
 
     // What one Save is building up: the changes staged so far and any errors, keyed "schedules[i].field".
-    private sealed class PendingSave(HabitsDbContext db, Guid userId, DateTimeOffset now, short lastPosition)
+    private sealed class PendingSave(
+        HabitsDbContext db,
+        Guid userId,
+        DateTimeOffset now,
+        DateOnly today,
+        short lastPosition,
+        IReadOnlyDictionary<Guid, Schedule> schedules,
+        ILookup<Guid, ScheduleVersion> versions)
     {
         public HabitsDbContext Db { get; } = db;
         public Guid UserId { get; } = userId;
         public DateTimeOffset Now { get; } = now;
+        public DateOnly Today { get; } = today;
+
+        // The user's schedules named in the request, with their versions, loaded up front.
+        public IReadOnlyDictionary<Guid, Schedule> Schedules { get; } = schedules;
+        public List<ScheduleVersion> VersionsOf(Guid scheduleId) => [.. versions[scheduleId]];
         public Dictionary<string, string[]> Errors { get; } = new();
 
         // New schedules go after the highest active position, in the order sent.
@@ -116,10 +136,11 @@ public static class ScheduleEndpoints
         }
     }
 
-    // A new schedule: version 1, the next position, and its first version from the given start.
-    private static void AddSchedule(PendingSave save, ScheduleChange change, string prefix)
+    // The full state sent for a new or edited schedule: a valid name, a start and a valid cycle length.
+    // False (with errors recorded) when anything is missing or invalid.
+    private static bool ValidateState(PendingSave save, ScheduleChange change, string? name, string prefix)
     {
-        var name = change.Name?.Trim();
+        var errorsBefore = save.Errors.Count;
         save.AddErrors(prefix, ScheduleRules.ValidateName(name));
         if (change.Start is null)
             save.Errors[$"{prefix}.start"] = ["A start date is required."];
@@ -127,7 +148,14 @@ public static class ScheduleEndpoints
             save.Errors[$"{prefix}.cycleLength"] = ["A cycle length is required."];
         else
             save.AddErrors(prefix, ScheduleRules.ValidateCycleLength(length));
-        if (save.Errors.Keys.Any(k => k.StartsWith(prefix + ".")))
+        return save.Errors.Count == errorsBefore;
+    }
+
+    // A new schedule: version 1, the next position, and its first version from the given start.
+    private static void AddSchedule(PendingSave save, ScheduleChange change, string prefix)
+    {
+        var name = change.Name?.Trim();
+        if (!ValidateState(save, change, name, prefix))
             return;
 
         var schedule = new Schedule
@@ -150,9 +178,72 @@ public static class ScheduleEndpoints
         });
     }
 
-    // An edit: a new version from the current cycle (or that cycle's version updated in place). Chunk I5.
-    private static void EditSchedule(PendingSave save, ScheduleChange change, string prefix) =>
-        throw new NotImplementedException();
+    // An edit sends the schedule's full new state; Start is the current cycle's first day after the edit.
+    // - Not started yet, or a start already moved past today: that upcoming version changes in place.
+    // - This cycle already has its own version: that version changes in place (one version per cycle).
+    // - Otherwise: a new version from Start, following the one in effect today. Start is this cycle's first
+    //   day for a plain edit, or a moved start (later: the days before it stay with the old version;
+    //   earlier: it takes over the previous cycle's last days).
+    // A start can't move to or before the start of the version it follows.
+    // (Ownership, missing schedules and the version check arrive in chunk I6.)
+    private static void EditSchedule(PendingSave save, ScheduleChange change, string prefix)
+    {
+        var name = change.Name?.Trim();
+        if (!ValidateState(save, change, name, prefix))
+            return;
+
+        var schedule = save.Schedules[change.Id!.Value];
+        var versions = save.VersionsOf(schedule.Id);
+        var start = change.Start!.Value;
+        var (inPlace, previous) = VersionToChange(versions, save.Today);
+
+        if (previous is not null && start <= previous.EffectiveFrom)
+        {
+            save.Errors[$"{prefix}.start"] = [$"The start can't move to or before {previous.EffectiveFrom:yyyy-MM-dd}."];
+            return;
+        }
+
+        if (inPlace is not null)
+        {
+            inPlace.Name = name!;
+            inPlace.EffectiveFrom = start;
+            inPlace.CycleLengthDays = (short)change.CycleLength!.Value;
+        }
+        else
+        {
+            save.Db.ScheduleVersions.Add(new ScheduleVersion
+            {
+                Id = Guid.CreateVersion7(),
+                ScheduleId = schedule.Id,
+                ParentId = previous!.Id,
+                Name = name!,
+                EffectiveFrom = start,
+                CycleLengthDays = (short)change.CycleLength!.Value,
+                CreatedAt = save.Now,
+            });
+        }
+
+        schedule.Version++;
+    }
+
+    // Which version an edit changes in place (null: a new version is added), and the version the changed
+    // or new one follows (null: it's the first version).
+    private static (ScheduleVersion? InPlace, ScheduleVersion? Previous) VersionToChange(
+        List<ScheduleVersion> versions, DateOnly today)
+    {
+        ScheduleVersion? Before(ScheduleVersion version) =>
+            versions.Where(v => v.EffectiveFrom < version.EffectiveFrom).MaxBy(v => v.EffectiveFrom);
+
+        var upcoming = versions.Where(v => v.EffectiveFrom > today).MinBy(v => v.EffectiveFrom);
+        if (upcoming is not null)
+            return (upcoming, Before(upcoming));
+
+        var resolved = ScheduleCycles.Resolve([.. versions.Select(v => v.Setup)], today);
+        var current = versions.Single(v => v.EffectiveFrom == resolved.Version.EffectiveFrom);
+        return current.EffectiveFrom == resolved.Cycle.First
+            ? (current, Before(current))
+            : (null, current);
+    }
 
     // A delete: the schedule is soft-deleted. Chunk I6.
     private static void DeleteSchedule(PendingSave save, ScheduleChange change, string prefix) =>
