@@ -13,11 +13,18 @@ public static class ProfileEndpoints
 
     // PATCH body: any subset of the settings; a missing (or null) field is left as it is.
     public sealed record UpdateProfileRequest(
-        string? TimeZone, string? WeekStart, string? DateFormat, string? ShortDateFormat);
+        string? TimeZone,
+        string? WeekStart,
+        string? DateFormat,
+        string? ShortDateFormat);
 
     // What both endpoints return: the whole profile plus "today" in its time zone.
     public sealed record ProfileResponse(
-        string TimeZone, string WeekStart, string DateFormat, string ShortDateFormat, DateOnly Today);
+        string TimeZone,
+        string WeekStart,
+        string DateFormat,
+        string ShortDateFormat,
+        DateOnly Today);
 
     // Handler parameters always say where they come from: [FromBody], [FromServices], [FromRoute],
     // [FromQuery]. ClaimsPrincipal (HttpContext.User) and CancellationToken (HttpContext.RequestAborted)

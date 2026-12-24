@@ -19,7 +19,11 @@ public sealed record NumberSettings(
     string Show = "entry") : HabitSettings;
 
 // Choice: one emoji per day, from the options, in the order given. Show: buttons / dropdown / wheel.
-public sealed record ChoiceSettings(IReadOnlyList<ChoiceOption> Options, string Show = "buttons") : HabitSettings;
+public sealed record ChoiceSettings(
+    IReadOnlyList<ChoiceOption> Options,
+    string Show = "buttons") : HabitSettings;
 
 // One choice option: exactly one emoji (what the grid shows), with an optional name.
-public sealed record ChoiceOption(string Emoji, string? Name = null);
+public sealed record ChoiceOption(
+    string Emoji,
+    string? Name = null);

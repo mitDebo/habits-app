@@ -16,10 +16,17 @@ namespace HabitsApp.Api.IntegrationTests.Endpoints;
 // and answers with the full list, exactly like GET. "Today" is the profile's (America/New_York).
 public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
 {
-    private sealed record CycleBody(DateOnly First, DateOnly Last);
+    private sealed record CycleBody(
+        DateOnly First,
+        DateOnly Last);
 
     private sealed record ScheduleBody(
-        Guid Id, int Version, string Name, int CycleLength, CycleBody CurrentCycle, bool Started);
+        Guid Id,
+        int Version,
+        string Name,
+        int CycleLength,
+        CycleBody CurrentCycle,
+        bool Started);
 
     // Noon in New York on the given day, so "today" for the profile is that day.
     private void Today(int year, int month, int day) =>
@@ -216,7 +223,12 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     private static string Edit(ScheduleBody schedule, string name, string start, int cycleLength) =>
         $$"""{"schedules":[{"id":"{{schedule.Id}}","version":{{schedule.Version}},"name":"{{name}}","start":"{{start}}","cycleLength":{{cycleLength}}}]}""";
 
-    private sealed record VersionRow(Guid Id, Guid? ParentId, string Name, DateOnly EffectiveFrom, int CycleLengthDays);
+    private sealed record VersionRow(
+        Guid Id,
+        Guid? ParentId,
+        string Name,
+        DateOnly EffectiveFrom,
+        int CycleLengthDays);
 
     // Every version of a schedule, oldest first, read straight from the table (versions aren't part of the API).
     private static async Task<List<VersionRow>> Versions(Guid scheduleId)

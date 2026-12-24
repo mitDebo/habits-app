@@ -13,7 +13,12 @@ namespace HabitsApp.Api.IntegrationTests.Endpoints;
 // and unset optional fields left out. The detailed settings rules are unit-tested in HabitRulesTests.
 public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
 {
-    private sealed record HabitBody(Guid Id, string Kind, string Name, JsonElement Settings, JsonElement Schedules);
+    private sealed record HabitBody(
+        Guid Id,
+        string Kind,
+        string Name,
+        JsonElement Settings,
+        JsonElement Schedules);
 
     private const string Toggle = """{"name":"Read","kind":"toggle","settings":{"mark":"✗"}}""";
 
@@ -97,7 +102,12 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     }
 
     private sealed record HabitRow(
-        Guid UserId, Guid RootId, Guid? ParentId, string Kind, DateTime? SupersededAt, DateTime? DeletedAt);
+        Guid UserId,
+        Guid RootId,
+        Guid? ParentId,
+        string Kind,
+        DateTime? SupersededAt,
+        DateTime? DeletedAt);
 
     [Fact]
     public async Task Duplicate_names_are_allowed()

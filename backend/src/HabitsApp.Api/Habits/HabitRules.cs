@@ -16,16 +16,35 @@ public static class HabitRules
     public const int MaxOptionNameLength = 20;
 
     // Every kind, in the order the app offers them. Feeds the "kind" check constraint.
-    public static IReadOnlyList<string> Kinds { get; } = ["toggle", "number", "choice"];
+    public static IReadOnlyList<string> Kinds { get; } =
+    [
+        "toggle",
+        "number",
+        "choice",
+    ];
 
     // The marks a toggle may use: a check, or a cross ("crossed off", not "missed").
-    public static IReadOnlyList<string> ToggleMarks { get; } = ["✓", "✗"];
+    public static IReadOnlyList<string> ToggleMarks { get; } =
+    [
+        "✓",
+        "✗",
+    ];
 
     // How a number is recorded; the first is the default.
-    public static IReadOnlyList<string> NumberShows { get; } = ["entry", "dial", "slider"];
+    public static IReadOnlyList<string> NumberShows { get; } =
+    [
+        "entry",
+        "dial",
+        "slider",
+    ];
 
     // How a choice is recorded; the first is the default.
-    public static IReadOnlyList<string> ChoiceShows { get; } = ["buttons", "dropdown", "wheel"];
+    public static IReadOnlyList<string> ChoiceShows { get; } =
+    [
+        "buttons",
+        "dropdown",
+        "wheel",
+    ];
 
     private static readonly IReadOnlyDictionary<string, string[]> NoErrors = new Dictionary<string, string[]>();
 

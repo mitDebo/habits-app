@@ -11,7 +11,10 @@ namespace HabitsApp.Api.Habits;
 public sealed class HabitService(HabitsDbContext db, TimeProvider clock)
 {
     // A habit to create. Settings stay raw JSON until the kind is known, so a bad kind is a clean error on "kind".
-    public sealed record NewHabit(string? Name, string? Kind, JsonElement? Settings);
+    public sealed record NewHabit(
+        string? Name,
+        string? Kind,
+        JsonElement? Settings);
 
     // Settings JSON, both ways. Strict on the way in (a missing step, a null emoji or "step": "lots" is
     // an error, not a silent default); unset optional fields are left out on the way out.

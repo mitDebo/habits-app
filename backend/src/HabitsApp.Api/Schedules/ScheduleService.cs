@@ -11,10 +11,22 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
 {
     // One schedule in an edit-mode Save. No id: a new schedule. Id + version: an edit (full new state),
     // or a delete when Deleted is true. Start is the first day of the current cycle after the save.
-    public sealed record Change(Guid? Id, int? Version, string? Name, DateOnly? Start, int? CycleLength, bool Deleted);
+    public sealed record Change(
+        Guid? Id,
+        int? Version,
+        string? Name,
+        DateOnly? Start,
+        int? CycleLength,
+        bool Deleted);
 
     // A schedule as it stands today.
-    public sealed record ScheduleView(Guid Id, int Version, string Name, int CycleLength, Cycle CurrentCycle, bool Started);
+    public sealed record ScheduleView(
+        Guid Id,
+        int Version,
+        string Name,
+        int CycleLength,
+        Cycle CurrentCycle,
+        bool Started);
 
     // The user's active schedules as they stand today (in the profile's time zone), oldest first.
     // Not found when there's no profile yet: "today" needs its time zone.

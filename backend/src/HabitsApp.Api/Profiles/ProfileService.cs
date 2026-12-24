@@ -10,10 +10,18 @@ public sealed class ProfileService(HabitsDbContext db, TimeProvider clock)
 {
     // A profile plus "today" in its time zone.
     public sealed record ProfileView(
-        string TimeZone, string WeekStart, string DateFormat, string ShortDateFormat, DateOnly Today);
+        string TimeZone,
+        string WeekStart,
+        string DateFormat,
+        string ShortDateFormat,
+        DateOnly Today);
 
     // Any subset of the settings; a null field is left as it is.
-    public sealed record SettingsChange(string? TimeZone, string? WeekStart, string? DateFormat, string? ShortDateFormat);
+    public sealed record SettingsChange(
+        string? TimeZone,
+        string? WeekStart,
+        string? DateFormat,
+        string? ShortDateFormat);
 
     private const string TimeZoneMessage = "Must be an IANA time zone name, such as America/New_York.";
 

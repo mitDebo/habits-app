@@ -17,7 +17,11 @@ public class ProfileEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     private static readonly DateTimeOffset EarlyOnThe17thUtc = new(2026, 11, 17, 3, 0, 0, TimeSpan.Zero);
 
     private sealed record ProfileBody(
-        string TimeZone, string WeekStart, string DateFormat, string ShortDateFormat, DateOnly Today);
+        string TimeZone,
+        string WeekStart,
+        string DateFormat,
+        string ShortDateFormat,
+        DateOnly Today);
 
     private static async Task<ProfileBody> ReadProfile(HttpResponseMessage response)
     {

@@ -10,12 +10,19 @@ namespace HabitsApp.Api.Habits;
 public static class HabitEndpoints
 {
     // POST body. Settings stay raw JSON until the kind is known, so a bad kind is a clean 400 on "kind".
-    public sealed record CreateHabitRequest(string? Name, string? Kind, JsonElement? Settings);
+    public sealed record CreateHabitRequest(
+        string? Name,
+        string? Kind,
+        JsonElement? Settings);
 
     // What both endpoints return. Id is the habit's lasting identity (its root id).
     // Schedules is always empty until slice 4 puts habits into schedules.
     public sealed record HabitResponse(
-        Guid Id, string Kind, string Name, JsonElement Settings, IReadOnlyList<Guid> Schedules);
+        Guid Id,
+        string Kind,
+        string Name,
+        JsonElement Settings,
+        IReadOnlyList<Guid> Schedules);
 
     // Handler parameters always say where they come from: [FromBody], [FromServices], [FromRoute],
     // [FromQuery]. ClaimsPrincipal and CancellationToken come from the request and take no attribute.
