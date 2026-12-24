@@ -8,13 +8,11 @@ namespace HabitsApp.Api.IntegrationTests.Endpoints;
 // Spec: v1-test-scenarios / slice 0 — secure by default.
 // Every endpoint except /api/health needs a valid, unexpired Supabase access token; otherwise 401.
 // Uses the test-only ProtectedProbe endpoint, which has no auth settings of its own.
-public class AuthenticationTests(HabitsApiFactory factory) : IClassFixture<HabitsApiFactory>
+public class AuthenticationTests(HabitsApiFactory factory) : ApiTest(factory)
 {
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
-
     private async Task<HttpResponseMessage> GetProbeAsync(string? token)
     {
-        var client = factory.CreateClient();
+        var client = Factory.CreateClient();
         var request = new HttpRequestMessage(HttpMethod.Get, ProtectedProbe.Path);
         if (token is not null)
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -97,7 +95,7 @@ public class AuthenticationTests(HabitsApiFactory factory) : IClassFixture<Habit
     [Fact]
     public async Task Moving_the_app_clock_does_not_expire_tokens()
     {
-        factory.Clock.Set(new DateTimeOffset(2040, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        Factory.Clock.Set(new DateTimeOffset(2040, 1, 1, 0, 0, 0, TimeSpan.Zero));
         var token = TestJwt.Create();
 
         var response = await GetProbeAsync(token);
