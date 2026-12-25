@@ -65,7 +65,7 @@ public static class ScheduleEndpoints
         return (await schedules.SaveAsync(user.UserId(), changes, ct)).ToHttp(list => Results.Ok(ToResponse(list)));
     }
 
-    private static List<ScheduleResponse> ToResponse(List<ScheduleService.ScheduleView> schedules) =>
+    private static List<ScheduleResponse> ToResponse(List<ScheduleService.CurrentSchedule> schedules) =>
         [.. schedules.Select(s => new ScheduleResponse(s.Id, s.Version, s.Name, s.CycleLength,
             new CycleResponse(s.CurrentCycle.First, s.CurrentCycle.Last), s.Started))];
 }
