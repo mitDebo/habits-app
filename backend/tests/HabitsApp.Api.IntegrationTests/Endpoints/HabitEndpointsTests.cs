@@ -394,4 +394,91 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
+
+    // ---- GET /api/habits/{habitId} ---------------------------------------------------------
+    // Root id in the URL. Added Dec 24 (walkthrough-edits PR #41, phase 2).
+
+    private static Task<HttpResponseMessage> GetHabit(HttpClient client, Guid habitId) =>
+        client.GetAsync($"/api/habits/{habitId}", Ct);
+
+    [Fact]
+    public async Task A_habit_can_be_read_by_its_id()
+    {
+        var client = await NewUser();
+        var created = await Created(await PostHabit(client, Toggle));
+
+        var response = await GetHabit(client, created.Id);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var habit = (await response.Content.ReadFromJsonAsync<HabitBody>(Ct))!;
+        Assert.Equal(created.Id, habit.Id);
+        Assert.Equal("toggle", habit.Kind);
+        Assert.Equal("Read", habit.Name);
+        AssertJson("""{"mark":"✗"}""", habit.Settings);
+        AssertJson("[]", habit.Schedules);
+    }
+
+    [Fact]
+    public async Task The_location_from_create_leads_to_the_habit()
+    {
+        var client = await NewUser();
+        var response = await PostHabit(client, Toggle);
+        var created = await Created(response);
+
+        var location = response.Headers.Location;
+
+        Assert.NotNull(location);
+        var fetched = await client.GetAsync(location, Ct);
+        Assert.Equal(HttpStatusCode.OK, fetched.StatusCode);
+        Assert.Equal(created.Id, (await fetched.Content.ReadFromJsonAsync<HabitBody>(Ct))!.Id);
+    }
+
+    [Fact]
+    public async Task An_unknown_habit_is_404()
+    {
+        var client = await NewUser();
+
+        var response = await GetHabit(client, Guid.NewGuid());
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    // 404, never 403: another user's habit must look exactly like one that doesn't exist.
+    [Fact]
+    public async Task Another_users_habit_is_404()
+    {
+        var alice = await NewUser();
+        var bob = await NewUser();
+        var alicesHabit = await Created(await PostHabit(alice, Toggle));
+
+        var response = await GetHabit(bob, alicesHabit.Id);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    // Deletes arrive in slice 7; here the row is marked by hand.
+    [Fact]
+    public async Task A_deleted_habit_is_404()
+    {
+        var client = await NewUser();
+        var habit = await Created(await PostHabit(client, Toggle));
+        await using var db = DatabaseFixture.CreateDbContext();
+        var id = habit.Id;
+        await db.Database.ExecuteSqlAsync($"UPDATE habits.habits SET deleted_at = now() WHERE id = {id}", Ct);
+
+        var response = await GetHabit(client, habit.Id);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Get_one_without_a_token_is_401()
+    {
+        var owner = await NewUser();
+        var habit = await Created(await PostHabit(owner, Toggle));
+
+        var response = await GetHabit(Factory.CreateClient(), habit.Id);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
 }
