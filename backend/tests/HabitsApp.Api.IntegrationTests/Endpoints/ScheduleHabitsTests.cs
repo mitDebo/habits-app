@@ -272,4 +272,185 @@ public class ScheduleHabitsTests(HabitsApiFactory factory) : ScheduleApiTest(fac
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal([schedule.Id], (await response.Content.ReadFromJsonAsync<HabitBody>(Ct))!.Schedules);
     }
+
+    // ---- removing, reviving, reordering, copying into a new version ----------------------------
+
+    private static string DeleteItem(ScheduleBody schedule) =>
+        $$"""{"id":"{{schedule.Id}}","revision":{{schedule.Revision}},"deleted":true}""";
+
+    private sealed record AnyHabitRow(
+        DateOnly EffectiveFrom,
+        Guid HabitId,
+        bool Removed
+    );
+
+    // Every habit row of the schedule, removed ones included, per version (oldest first, in order).
+    private static async Task<List<(DateOnly, Guid, bool)>> AllHabitRows(Guid scheduleId)
+    {
+        await using var db = DatabaseFixture.CreateDbContext();
+        var rows = await db.Database.SqlQuery<AnyHabitRow>($"""
+            SELECT v.effective_from AS "EffectiveFrom", hs.root_habit_id AS "HabitId", hs.deleted_at IS NOT NULL AS "Removed"
+            FROM habits.habits_x_schedules hs
+            JOIN habits.schedule_versions v ON v.id = hs.schedule_version_id
+            WHERE v.schedule_id = {scheduleId}
+            ORDER BY v.effective_from, hs.position, hs.root_habit_id
+            """).ToListAsync(Ct);
+        return [.. rows.Select(r => (r.EffectiveFrom, r.HabitId, r.Removed))];
+    }
+
+    [Fact]
+    public async Task A_removed_habit_disappears_from_the_schedule_and_from_the_habits_schedules()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var run = await CreateHabit(client, "Run");
+        var schedule = Assert.Single(await Saved(await PutSchedules(client,
+            Save(NewItem("Weekly", "2026-11-16", 7, Habits(Habit(read), Habit(run)))))));
+
+        var saved = Assert.Single(await Saved(await PutSchedules(client, Save(EditItem(schedule, Habits(Habit(read)))))));
+
+        Assert.Equal([read], saved.Habits.Select(h => h.HabitId));
+        Assert.Equal([read], Assert.Single(await ListSchedules(client)).Habits.Select(h => h.HabitId));
+        Assert.Empty((await ListHabits(client)).Single(h => h.Id == run).Schedules);
+    }
+
+    // Removing is a soft delete: the row stays (its results will stay with it in slice 5).
+    [Fact]
+    public async Task Removing_a_habit_soft_deletes_its_row()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var run = await CreateHabit(client, "Run");
+        var schedule = Assert.Single(await Saved(await PutSchedules(client,
+            Save(NewItem("Weekly", "2026-11-16", 7, Habits(Habit(read), Habit(run)))))));
+
+        await Saved(await PutSchedules(client, Save(EditItem(schedule, Habits(Habit(read))))));
+
+        var monday16 = new DateOnly(2026, 11, 16);
+        Assert.Equal(new (DateOnly, Guid, bool)[] { (monday16, read, false), (monday16, run, true) }, await AllHabitRows(schedule.Id));
+    }
+
+    // Removed and added back within the same cycle: the same row comes back, it isn't duplicated.
+    [Fact]
+    public async Task Re_adding_a_habit_in_the_same_cycle_revives_its_row()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var run = await CreateHabit(client, "Run");
+        var schedule = Assert.Single(await Saved(await PutSchedules(client,
+            Save(NewItem("Weekly", "2026-11-16", 7, Habits(Habit(run), Habit(read)))))));
+        var removed = Assert.Single(await Saved(await PutSchedules(client, Save(EditItem(schedule, Habits(Habit(read)))))));
+
+        var readded = Assert.Single(await Saved(await PutSchedules(client, Save(EditItem(removed, Habits(Habit(read), Habit(run)))))));
+
+        Assert.Equal([read, run], readded.Habits.Select(h => h.HabitId));
+        var rows = await AllHabitRows(schedule.Id);
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, r => Assert.False(r.Item3));
+    }
+
+    [Fact]
+    public async Task Reordering_habits_changes_their_order()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var run = await CreateHabit(client, "Run");
+        var nap = await CreateHabit(client, "Nap");
+        var schedule = Assert.Single(await Saved(await PutSchedules(client,
+            Save(NewItem("Weekly", "2026-11-16", 7, Habits(Habit(read), Habit(run), Habit(nap)))))));
+
+        var saved = Assert.Single(await Saved(await PutSchedules(client,
+            Save(EditItem(schedule, Habits(Habit(nap), Habit(read), Habit(run)))))));
+
+        Assert.Equal([nap, read, run], saved.Habits.Select(h => h.HabitId));
+        Assert.Equal([nap, read, run], Assert.Single(await ListSchedules(client)).Habits.Select(h => h.HabitId));
+        Assert.Equal(3, (await AllHabitRows(schedule.Id)).Count);
+    }
+
+    // Weekly from Mon 2 Nov, set up on the 2nd; renamed on Wed 18. The new version (from Mon 16) starts as a copy of
+    // the first version's habits, removed days included; the first version's rows stay exactly as they were.
+    [Fact]
+    public async Task The_first_edit_in_a_new_cycle_copies_the_previous_versions_habits()
+    {
+        Today(2026, 11, 2);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var run = await CreateHabit(client, "Run");
+        var schedule = Assert.Single(await Saved(await PutSchedules(client,
+            Save(NewItem("Weekly", "2026-11-02", 7, Habits(Habit(read, 6), Habit(run)))))));
+
+        Today(2026, 11, 18);
+        var current = Assert.Single(await ListSchedules(client));
+        var renamed = Assert.Single(await Saved(await PutSchedules(client, Save(EditItem(current, habits: null, name: "Renamed")))));
+
+        Assert.Equal([read, run], renamed.Habits.Select(h => h.HabitId));
+        Assert.Equal([6], renamed.Habits[0].RemovedDays);
+        var (monday2, monday16) = (new DateOnly(2026, 11, 2), new DateOnly(2026, 11, 16));
+        Assert.Equal(new (DateOnly, Guid)[] { (monday2, read), (monday2, run), (monday16, read), (monday16, run) },
+            await HabitRows(schedule.Id));
+    }
+
+    [Fact]
+    public async Task Changing_habits_in_a_new_cycle_leaves_the_previous_versions_rows_untouched()
+    {
+        Today(2026, 11, 2);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var run = await CreateHabit(client, "Run");
+        var schedule = Assert.Single(await Saved(await PutSchedules(client,
+            Save(NewItem("Weekly", "2026-11-02", 7, Habits(Habit(read), Habit(run)))))));
+
+        Today(2026, 11, 18);
+        var current = Assert.Single(await ListSchedules(client));
+        var saved = Assert.Single(await Saved(await PutSchedules(client, Save(EditItem(current, Habits(Habit(run)))))));
+
+        Assert.Equal([run], saved.Habits.Select(h => h.HabitId));
+        var (monday2, monday16) = (new DateOnly(2026, 11, 2), new DateOnly(2026, 11, 16));
+        Assert.Equal(new (DateOnly, Guid, bool)[] { (monday2, read, false), (monday2, run, false), (monday16, run, false) },
+            await AllHabitRows(schedule.Id));
+    }
+
+    // Removed in one cycle, added back in a later one: it gets a fresh row in that cycle's version.
+    [Fact]
+    public async Task A_habit_added_back_in_a_later_cycle_gets_a_row_in_that_cycles_version()
+    {
+        Today(2026, 11, 2);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var run = await CreateHabit(client, "Run");
+        var schedule = Assert.Single(await Saved(await PutSchedules(client,
+            Save(NewItem("Weekly", "2026-11-02", 7, Habits(Habit(read), Habit(run)))))));
+        Today(2026, 11, 11);
+        var week2 = Assert.Single(await Saved(await PutSchedules(client,
+            Save(EditItem(Assert.Single(await ListSchedules(client)), Habits(Habit(read)))))));
+
+        Today(2026, 11, 18);
+        var week3 = Assert.Single(await Saved(await PutSchedules(client,
+            Save(EditItem(Assert.Single(await ListSchedules(client)), Habits(Habit(read), Habit(run)))))));
+
+        Assert.Equal([read], week2.Habits.Select(h => h.HabitId));
+        Assert.Equal([read, run], week3.Habits.Select(h => h.HabitId));
+        var (monday2, monday9, monday16) = (new DateOnly(2026, 11, 2), new DateOnly(2026, 11, 9), new DateOnly(2026, 11, 16));
+        Assert.Equal(new (DateOnly, Guid)[] { (monday2, read), (monday2, run), (monday9, read), (monday16, read), (monday16, run) },
+            await HabitRows(schedule.Id));
+    }
+
+    [Fact]
+    public async Task A_deleted_schedule_drops_out_of_a_habits_schedules()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var schedules = await Saved(await PutSchedules(client, Save(
+            NewItem("Mornings", "2026-11-16", 7, Habits(Habit(read))),
+            NewItem("Evenings", "2026-11-16", 7, Habits(Habit(read))))));
+
+        await Saved(await PutSchedules(client, Save(DeleteItem(schedules[1]))));
+
+        Assert.Equal([schedules[0].Id], (await ListHabits(client)).Single(h => h.Id == read).Schedules);
+    }
 }
