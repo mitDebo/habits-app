@@ -14,9 +14,9 @@ public sealed class ScheduleConfiguration : IEntityTypeConfiguration<Schedule>
         schedule.HasKey(s => s.Id).HasName("pk_schedules");
         schedule.Property(s => s.Id).HasColumnName("id").ValueGeneratedNever();
         schedule.Property(s => s.UserId).HasColumnName("user_id");
-        // EF also checks the revision on every update (UPDATE … WHERE version = the one read), so two saves
-        // racing past the explicit check still can't both win. The column is renamed in PR #41, phase 2.
-        schedule.Property(s => s.Revision).HasColumnName("version").IsConcurrencyToken();
+        // EF also checks the revision on every update (UPDATE … WHERE revision = the one read), so two saves
+        // racing past the explicit check still can't both win.
+        schedule.Property(s => s.Revision).HasColumnName("revision").IsConcurrencyToken();
         schedule.Property(s => s.Position).HasColumnName("position");
         schedule.Property(s => s.CreatedAt).HasColumnName("created_at");
         schedule.Property(s => s.DeletedAt).HasColumnName("deleted_at");

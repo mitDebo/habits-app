@@ -1,5 +1,4 @@
 using System.Security.Claims;
-using System.Text.Json.Serialization;
 using HabitsApp.Api.Auth;
 using HabitsApp.Api.Outcomes;
 using Microsoft.AspNetCore.Mvc;
@@ -11,10 +10,9 @@ public static class ScheduleEndpoints
 {
     // One schedule in an edit-mode Save. No id: a new schedule. Id + revision: an edit (full new state),
     // or a delete when Deleted is true. Start is the first day of the current cycle after the save.
-    // Revision is still "version" in the JSON until PR #41, phase 2.
     public sealed record ScheduleChange(
         Guid? Id,
-        [property: JsonPropertyName("version")] int? Revision,
+        int? Revision,
         string? Name,
         DateOnly? Start,
         int? CycleLength,
@@ -32,7 +30,7 @@ public static class ScheduleEndpoints
     // What GET and PUT return for each schedule, oldest first.
     public sealed record ScheduleResponse(
         Guid Id,
-        [property: JsonPropertyName("version")] int Revision,
+        int Revision,
         string Name,
         int CycleLength,
         CycleResponse CurrentCycle,

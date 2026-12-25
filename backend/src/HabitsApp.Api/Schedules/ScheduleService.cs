@@ -50,7 +50,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
 
         var lastPosition = await db.Schedules
             .Where(s => s.UserId == profile.UserId)
-            .MaxAsync(s => (short?)s.Position, ct) ?? (short)0;
+            .MaxAsync(s => (int?)s.Position, ct) ?? 0;
         var now = clock.GetUtcNow();
         var ids = changes.Where(c => c.Id is not null).Select(c => c.Id!.Value).ToList();
         var existing = await db.Schedules
@@ -127,7 +127,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         Guid userId,
         DateTimeOffset now,
         DateOnly today,
-        short lastPosition,
+        int lastPosition,
         IReadOnlyDictionary<Guid, Schedule> schedules,
         ILookup<Guid, ScheduleVersion> versions)
     {
@@ -148,7 +148,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         public bool Conflict { get; set; }
 
         // New schedules go after the highest active position, in the order sent.
-        public short NextPosition() => ++lastPosition;
+        public int NextPosition() => ++lastPosition;
 
         public void AddErrors(string prefix, IReadOnlyDictionary<string, string[]> errors, bool prefixField = true)
         {
@@ -278,7 +278,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
 
     // The user's schedule an edit or delete names, if it exists and the change was based on its current
     // revision. Otherwise null, with the save marked not found (someone else's or missing), as a conflict
-    // (stale revision), or with an error (no revision sent; still keyed "version" until PR #41, phase 2).
+    // (stale revision), or with an error (no revision sent).
     private static Schedule? ExistingSchedule(PendingSave save, Change change, string prefix)
     {
         if (!save.Schedules.TryGetValue(change.Id!.Value, out var schedule))
@@ -288,7 +288,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         }
         if (change.Revision is not { } revision)
         {
-            save.Errors[$"{prefix}.version"] = ["The version the change was based on is required."];
+            save.Errors[$"{prefix}.revision"] = ["The revision the change was based on is required."];
             return null;
         }
         if (revision != schedule.Revision)
