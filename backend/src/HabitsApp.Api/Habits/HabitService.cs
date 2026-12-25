@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using HabitsApp.Api.Data;
+using HabitsApp.Api.Json;
 using HabitsApp.Api.Outcomes;
 using Microsoft.EntityFrameworkCore;
 
@@ -21,6 +23,7 @@ public sealed class HabitService(HabitsDbContext db, TimeProvider clock)
     // an error, not a silent default); unset optional fields are left out on the way out.
     private static readonly JsonSerializerOptions SettingsJson = new(JsonSerializerDefaults.Web)
     {
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
         NumberHandling = JsonNumberHandling.Strict,
         RespectNullableAnnotations = true,
         RespectRequiredConstructorParameters = true,
@@ -42,6 +45,12 @@ public sealed class HabitService(HabitsDbContext db, TimeProvider clock)
         if (input.Kind is null || !HabitRules.Kinds.Contains(input.Kind))
         {
             errors["kind"] = [$"The kind must be one of: {string.Join(", ", HabitRules.Kinds)}."];
+        }
+        else if (UnknownFields.Find(SettingsSource(input.Settings), SettingsType(input.Kind), SettingsJson)
+                 is { Count: > 0 } unknown)
+        {
+            foreach (var path in unknown)
+                errors[$"settings.{path}"] = [UnknownFields.Message];
         }
         else if (ReadSettings(input.Kind, input.Settings) is { } read)
         {
@@ -90,16 +99,17 @@ public sealed class HabitService(HabitsDbContext db, TimeProvider clock)
         return habit is null ? Outcome<Habit>.NotFound() : habit;
     }
 
+    // The settings as sent, or {} when they were left out.
+    private static JsonElement SettingsSource(JsonElement? json) =>
+        json is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) } given ? given : EmptyObject;
+
     // Reads the settings for the kind; missing settings count as {} (a toggle's defaults are enough,
     // a number or choice then fails for its missing step or options). Null when they can't be read.
     private static HabitSettings? ReadSettings(string kind, JsonElement? json)
     {
-        var source = json is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) } given
-            ? given
-            : EmptyObject;
         try
         {
-            return (HabitSettings?)source.Deserialize(SettingsType(kind), SettingsJson);
+            return (HabitSettings?)SettingsSource(json).Deserialize(SettingsType(kind), SettingsJson);
         }
         catch (JsonException)
         {
