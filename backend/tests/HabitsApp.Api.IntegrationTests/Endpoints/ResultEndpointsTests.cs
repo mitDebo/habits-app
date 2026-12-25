@@ -19,18 +19,7 @@ public class ResultEndpointsTests(HabitsApiFactory factory) : ScheduleApiTest(fa
         JsonElement Value
     );
 
-    private sealed record CreatedHabit(Guid Id);
-
     private static readonly DateOnly Wed18 = new(2026, 11, 18);
-
-    // A habit of any kind for the signed-in user; returns its id.
-    private static async Task<Guid> CreateHabit(HttpClient client, string name, string kind, string settings)
-    {
-        var response = await SendJson(client, HttpMethod.Post, "/api/habits",
-            $$"""{"name":"{{name}}","kind":"{{kind}}","settings":{{settings}}}""");
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<CreatedHabit>(Ct))!.Id;
-    }
 
     private const string Pages = """{"step":0.5,"min":0,"max":10}""";
     private const string Lunch = """{"options":[{"emoji":"🥗"},{"emoji":"🍔"}]}""";

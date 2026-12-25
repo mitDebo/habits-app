@@ -1,6 +1,3 @@
-using System.Net;
-using System.Net.Http.Json;
-
 namespace HabitsApp.Api.IntegrationTests.Infrastructure;
 
 // Helpers shared by the schedule test classes (slice 3's ScheduleEndpointsTests and slice 4's ScheduleHabitsTests).
@@ -18,14 +15,4 @@ public abstract class ScheduleApiTest(HabitsApiFactory factory) : ApiTest(factor
         $$"""{"schedules":[{"name":"{{name}}","start":"{{start}}","cycleLength":{{cycleLength}}}]}""";
 
     protected static string Save(params string[] items) => $$"""{"schedules":[{{string.Join(",", items)}}]}""";
-
-    // A toggle habit for the signed-in user; returns its id.
-    protected static async Task<Guid> CreateHabit(HttpClient client, string name)
-    {
-        var response = await SendJson(client, HttpMethod.Post, "/api/habits", $$"""{"name":"{{name}}","kind":"toggle"}""");
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<CreatedHabit>(Ct))!.Id;
-    }
-
-    private sealed record CreatedHabit(Guid Id);
 }
