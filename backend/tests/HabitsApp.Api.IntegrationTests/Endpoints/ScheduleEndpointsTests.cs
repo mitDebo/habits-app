@@ -621,4 +621,23 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
 
         Assert.Equal(PostgresErrorCodes.UniqueViolation, error.SqlState);
     }
+
+    // ---- unknown fields --------------------------------------------------------------------
+    // A field the API doesn't know is a 400 naming it by its path, never silently ignored (decided Dec 25, PR #41 phase 2).
+
+    [Theory]
+    [InlineData("""{"schedules":[{"name":"Weekly","start":"2026-11-16","cycleLength":7}],"extra":true}""", "extra")]
+    [InlineData("""{"schedules":[{"name":"Weekly","start":"2026-11-16","cycleLength":7,"nmae":"Typo"}]}""", "schedules[0].nmae")]
+    [InlineData("""{"schedules":[{"name":"Fine","start":"2026-11-16","cycleLength":7},{"name":"Weekly","start":"2026-11-16","cycleLength":7,"colour":"red"}]}""",
+        "schedules[1].colour")]
+    public async Task An_unknown_field_in_a_save_is_400_naming_it_and_saves_nothing(string json, string field)
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+
+        var response = await PutSchedules(client, json);
+
+        await AssertUnknownField(response, field);
+        Assert.Empty(await ListSchedules(client));
+    }
 }

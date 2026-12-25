@@ -297,6 +297,39 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Assert.Empty(await ListHabits(client));
     }
 
+    // ---- unknown fields --------------------------------------------------------------------
+    // A field the API doesn't know is a 400 naming it by its path, never silently ignored
+    // (decided Dec 25, PR #41 phase 2). Known fields are still read in any letter case.
+
+    [Theory]
+    [InlineData("""{"name":"Read","kind":"toggle","colour":"red"}""", "colour")]
+    [InlineData("""{"name":"Read","kind":"toggle","settings":{"mark":"✓","colour":"red"}}""", "settings.colour")]
+    [InlineData("""{"name":"Pages","kind":"number","settings":{"step":1,"dispalyType":"slider"}}""", "settings.dispalyType")]
+    [InlineData("""{"name":"Pages","kind":"number","settings":{"step":1,"show":"dial"}}""", "settings.show")]       // the old name
+    [InlineData("""{"name":"Lunch","kind":"choice","settings":{"options":[{"emoji":"🥗","label":"Salad"},{"emoji":"🍔"}]}}""",
+        "settings.options[0].label")]
+    public async Task An_unknown_field_is_400_naming_it_and_saves_nothing(string request, string field)
+    {
+        var client = await NewUser();
+
+        var response = await PostHabit(client, request);
+
+        await AssertUnknownField(response, field);
+        Assert.Empty(await ListHabits(client));
+    }
+
+    [Fact]
+    public async Task Known_fields_are_accepted_in_any_letter_case()
+    {
+        var client = await NewUser();
+
+        var habit = await Created(await PostHabit(client,
+            """{"Name":"Pages","KIND":"number","Settings":{"Step":1,"DisplayType":"dial"}}"""));
+
+        Assert.Equal(("Pages", "number"), (habit.Name, habit.Kind));
+        AssertJson("""{"step":1,"displayType":"dial"}""", habit.Settings);
+    }
+
     // ---- every kind ------------------------------------------------------------------------
 
     // One sample per kind, reusing the samples above. Every kind in HabitRules.Kinds needs an
