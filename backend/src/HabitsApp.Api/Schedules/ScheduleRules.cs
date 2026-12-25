@@ -17,21 +17,21 @@ public static class ScheduleRules
     public static IReadOnlyDictionary<string, string[]> ValidateName(string? name)
     {
         if (string.IsNullOrEmpty(name))
-            return ValidationErrors.On("name", "A name is required.");
+            return ValidationError.On("name", "A name is required.");
         if (HabitRules.TextLength(name) > MaxNameLength)
-            return ValidationErrors.On("name", $"A name can be at most {MaxNameLength} characters.");
-        return ValidationErrors.None;
+            return ValidationError.On("name", $"A name can be at most {MaxNameLength} characters.");
+        return ValidationError.None;
     }
 
     // Days per cycle: 1 to 366.
     public static IReadOnlyDictionary<string, string[]> ValidateCycleLength(int cycleLength) =>
         cycleLength is >= MinCycleLength and <= MaxCycleLength
-            ? ValidationErrors.None
-            : ValidationErrors.On("cycleLength", $"A cycle is {MinCycleLength} to {MaxCycleLength} days long.");
+            ? ValidationError.None
+            : ValidationError.On("cycleLength", $"A cycle is {MinCycleLength} to {MaxCycleLength} days long.");
 
     // How many active schedules a user would have after a save: at most 5. Keyed "schedules".
     public static IReadOnlyDictionary<string, string[]> ValidateScheduleCount(int activeSchedules) =>
         activeSchedules <= MaxActiveSchedules
-            ? ValidationErrors.None
-            : ValidationErrors.On("schedules", $"You can have at most {MaxActiveSchedules} schedules.");
+            ? ValidationError.None
+            : ValidationError.On("schedules", $"You can have at most {MaxActiveSchedules} schedules.");
 }

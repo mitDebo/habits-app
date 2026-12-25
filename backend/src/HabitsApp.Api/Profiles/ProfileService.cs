@@ -32,7 +32,7 @@ public sealed class ProfileService(HabitsDbContext db, TimeProvider clock)
     public async Task<Outcome<ProfileSnapshot>> EnsureAsync(Guid userId, string? timeZone, CancellationToken ct)
     {
         if (!ProfileRules.IsValidTimeZone(timeZone))
-            return Outcome<ProfileSnapshot>.Invalid(ValidationErrors.On("timeZone", TimeZoneMessage));
+            return Outcome<ProfileSnapshot>.Invalid(ValidationError.On("timeZone", TimeZoneMessage));
 
         var profile = await db.Profiles.FindAsync([userId], ct);
         if (profile is null)
