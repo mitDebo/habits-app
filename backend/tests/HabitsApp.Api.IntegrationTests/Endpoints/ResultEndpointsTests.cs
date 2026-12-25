@@ -192,4 +192,62 @@ public class ResultEndpointsTests(HabitsApiFactory factory) : ScheduleApiTest(fa
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
+
+    // ---- value validation ----------------------------------------------------------------------
+    // A sample of each mistake; ResultRulesTests covers every rule. Checked against the habit's current settings.
+    // Pages: step 0.5 from 0, up to 10. Lunch: 🥗 or 🍔.
+
+    [Theory]
+    [InlineData("toggle", null, """{"toggled":false}""", "toggled")]       // only true: an empty day is "not toggled"
+    [InlineData("toggle", null, """{"toggled":"yes"}""", "toggled")]
+    [InlineData("toggle", null, """{}""", "toggled")]
+    [InlineData("number", Pages, """{"number":10.5}""", "number")]        // above max
+    [InlineData("number", Pages, """{"number":-0.5}""", "number")]        // below min
+    [InlineData("number", Pages, """{"number":7.25}""", "number")]        // not on a step
+    [InlineData("number", Pages, """{"number":"7"}""", "number")]         // text, not a number
+    [InlineData("number", Pages, """{}""", "number")]
+    [InlineData("choice", Lunch, """{"emoji":"🍕"}""", "emoji")]          // not one of the options
+    [InlineData("choice", Lunch, """{"emoji":null}""", "emoji")]
+    public async Task An_invalid_value_is_400_naming_the_field_and_saves_nothing(
+        string kind, string? settings, string value, string field)
+    {
+        Guid habit = default;
+        var client = await UserWithWeeklySchedule(async c => [habit = await CreateHabit(c, "Habit", kind, settings)]);
+
+        var response = await PutResult(client, habit, Wed18, value);
+
+        await AssertValidationError(response, field);
+        Assert.Empty(await GetResults(client, "2026-11-16", "2026-11-22"));
+    }
+
+    // A value shaped for another kind: its field is one this habit's values don't have.
+    [Theory]
+    [InlineData("toggle", null, """{"number":1}""", "number")]
+    [InlineData("number", Pages, """{"emoji":"🥗"}""", "emoji")]
+    [InlineData("choice", Lunch, """{"toggled":true}""", "toggled")]
+    [InlineData("number", Pages, """{"number":1,"note":"tired"}""", "note")]
+    public async Task A_value_for_another_kind_is_400_naming_the_unknown_field(
+        string kind, string? settings, string value, string field)
+    {
+        Guid habit = default;
+        var client = await UserWithWeeklySchedule(async c => [habit = await CreateHabit(c, "Habit", kind, settings)]);
+
+        var response = await PutResult(client, habit, Wed18, value);
+
+        await AssertUnknownField(response, field);
+        Assert.Empty(await GetResults(client, "2026-11-16", "2026-11-22"));
+    }
+
+    // With no min, steps count from 0, so a negative on-step value is fine.
+    [Fact]
+    public async Task A_number_without_a_min_takes_any_value_on_a_step()
+    {
+        Guid weight = default;
+        var client = await UserWithWeeklySchedule(async c =>
+            [weight = await CreateHabit(c, "Weight change", "number", """{"step":0.5}""")]);
+
+        var result = await Recorded(await PutResult(client, weight, Wed18, """{"number":-1.5}"""));
+
+        AssertJson("""{"number":-1.5}""", result.Value);
+    }
 }
