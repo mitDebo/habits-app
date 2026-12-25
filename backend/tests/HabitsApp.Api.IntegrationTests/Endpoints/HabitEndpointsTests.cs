@@ -163,12 +163,12 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     // ---- POST /api/habits: number ----------------------------------------------------------
 
     private const string Number =
-        """{"name":"Pages","kind":"number","settings":{"unit":"pages","min":0,"max":50,"step":1,"show":"dial"}}""";
+        """{"name":"Pages","kind":"number","settings":{"unit":"pages","min":0,"max":50,"step":1,"displayType":"dial"}}""";
 
     [Fact]
     public async Task A_number_can_be_created_and_then_listed()
     {
-        const string settings = """{"unit":"pages","min":0,"max":50,"step":1,"show":"dial"}""";
+        const string settings = """{"unit":"pages","min":0,"max":50,"step":1,"displayType":"dial"}""";
         var client = await NewUser();
 
         var habit = await Created(await PostHabit(client, Number));
@@ -190,7 +190,7 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
 
         var habit = await Created(await PostHabit(client, """{"name":"Pages","kind":"number","settings":{"step":1}}"""));
 
-        AssertJson("""{"step":1,"show":"entry"}""", habit.Settings);
+        AssertJson("""{"step":1,"displayType":"entry"}""", habit.Settings);
     }
 
     [Fact]
@@ -203,8 +203,8 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         var blank = await Created(await PostHabit(client,
             """{"name":"Laps","kind":"number","settings":{"unit":"  ","step":1}}"""));
 
-        AssertJson("""{"unit":"pages","step":1,"show":"entry"}""", trimmed.Settings);
-        AssertJson("""{"step":1,"show":"entry"}""", blank.Settings);
+        AssertJson("""{"unit":"pages","step":1,"displayType":"entry"}""", trimmed.Settings);
+        AssertJson("""{"step":1,"displayType":"entry"}""", blank.Settings);
     }
 
     [Fact]
@@ -239,12 +239,12 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     // ---- POST /api/habits: choice ----------------------------------------------------------
 
     private const string Choice =
-        """{"name":"Lunch","kind":"choice","settings":{"options":[{"emoji":"🥗","name":"Salad"},{"emoji":"🍔"}],"show":"wheel"}}""";
+        """{"name":"Lunch","kind":"choice","settings":{"options":[{"emoji":"🥗","name":"Salad"},{"emoji":"🍔"}],"displayType":"wheel"}}""";
 
     [Fact]
     public async Task A_choice_can_be_created_and_then_listed()
     {
-        const string settings = """{"options":[{"emoji":"🥗","name":"Salad"},{"emoji":"🍔"}],"show":"wheel"}""";
+        const string settings = """{"options":[{"emoji":"🥗","name":"Salad"},{"emoji":"🍔"}],"displayType":"wheel"}""";
         var client = await NewUser();
 
         var habit = await Created(await PostHabit(client, Choice));
@@ -267,7 +267,7 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         var habit = await Created(await PostHabit(client,
             """{"name":"Lunch","kind":"choice","settings":{"options":[{"emoji":"🥗"},{"emoji":"🍔"}]}}"""));
 
-        AssertJson("""{"options":[{"emoji":"🥗"},{"emoji":"🍔"}],"show":"buttons"}""", habit.Settings);
+        AssertJson("""{"options":[{"emoji":"🥗"},{"emoji":"🍔"}],"displayType":"buttons"}""", habit.Settings);
     }
 
     [Fact]
@@ -278,7 +278,7 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         var habit = await Created(await PostHabit(client,
             """{"name":"Lunch","kind":"choice","settings":{"options":[{"emoji":"🥗","name":" Salad "},{"emoji":"🍔","name":"   "}]}}"""));
 
-        AssertJson("""{"options":[{"emoji":"🥗","name":"Salad"},{"emoji":"🍔"}],"show":"buttons"}""", habit.Settings);
+        AssertJson("""{"options":[{"emoji":"🥗","name":"Salad"},{"emoji":"🍔"}],"displayType":"buttons"}""", habit.Settings);
     }
 
     // A sample of each kind of mistake; HabitRulesTests covers every rule.

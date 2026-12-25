@@ -109,8 +109,8 @@ public class HabitRulesTests
         { new NumberSettings(Step: 1m, Max: 5m, MaxLabel: "Great"), "settings.maxLabel" },
         { new NumberSettings(Step: 1m, Min: 1m, Max: 5m, MinLabel: "Sixteen chars!!!"), "settings.minLabel" },
         { new NumberSettings(Step: 1m, Min: 1m, Max: 5m, MaxLabel: "Sixteen chars!!!"), "settings.maxLabel" },
-        { new NumberSettings(Step: 1m, DisplayType: "box"), "settings.show" },
-        { new NumberSettings(Step: 1m, Min: 0m, DisplayType: "slider"), "settings.show" },     // a slider needs both ends
+        { new NumberSettings(Step: 1m, DisplayType: "box"), "settings.displayType" },
+        { new NumberSettings(Step: 1m, Min: 0m, DisplayType: "slider"), "settings.displayType" },     // a slider needs both ends
     };
 
     [Theory]
@@ -179,7 +179,7 @@ public class HabitRulesTests
         { Choice("🥗", ""), "settings.options[1].emoji" },
         { Choice("🥗", "🍔", "🥗"), "settings.options[2].emoji" },   // no two the same
         { new ChoiceSettings([new("🥗", "Twenty-one characters"), new("🍔")]), "settings.options[0].name" },
-        { Choice("🥗", "🍔") with { DisplayType = "list" }, "settings.show" },
+        { Choice("🥗", "🍔") with { DisplayType = "list" }, "settings.displayType" },
     };
 
     [Theory]
