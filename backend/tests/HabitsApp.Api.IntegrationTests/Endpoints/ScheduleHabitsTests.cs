@@ -456,4 +456,138 @@ public class ScheduleHabitsTests(HabitsApiFactory factory) : ScheduleApiTest(fac
 
         Assert.Equal([schedules[0].Id], (await ListHabits(client)).Single(h => h.Id == read).Schedules);
     }
+
+    // ---- removed days --------------------------------------------------------------------------
+    // Positions in the cycle, 0 = its first day. Sent ones are positions in the cycle as it is after the save.
+
+    // An edit that changes the start and/or cycle length, habits left out (so they're carried over).
+    private static string Reshape(ScheduleBody schedule, string start, int cycleLength) =>
+        $$"""{"id":"{{schedule.Id}}","revision":{{schedule.Revision}},"name":"{{schedule.Name}}","start":"{{start}}","cycleLength":{{cycleLength}}}""";
+
+    [Fact]
+    public async Task Removed_days_come_back_sorted_with_duplicates_collapsed()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+
+        var saved = Assert.Single(await Saved(await PutSchedules(client,
+            Save(NewItem("Weekly", "2026-11-16", 7, Habits(Habit(read, 6, 5, 6)))))));
+
+        Assert.Equal([5, 6], Assert.Single(saved.Habits).RemovedDays);
+        Assert.Equal([5, 6], Assert.Single(Assert.Single(await ListSchedules(client)).Habits).RemovedDays);
+    }
+
+    // The error names the habit's place in the schedule's habit list.
+    [Theory]
+    [InlineData(7)]     // a weekly cycle's days are 0–6
+    [InlineData(-1)]
+    public async Task A_removed_day_outside_the_cycle_is_400_and_saves_nothing(int day)
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var run = await CreateHabit(client, "Run");
+
+        var response = await PutSchedules(client,
+            Save(NewItem("Weekly", "2026-11-16", 7, Habits(Habit(read, 0), Habit(run, 3, day)))));
+
+        await AssertValidationError(response, "schedules[0].habits[1].removedDays");
+        Assert.Empty(await ListSchedules(client));
+    }
+
+    // Weekly from Mon 16 (today Wed 18), Wednesday off ({2}). Moving the start to Tue 17 keeps Wednesday off: {1}.
+    [Fact]
+    public async Task Moving_the_start_later_keeps_removed_days_on_the_same_weekdays()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var schedule = Assert.Single(await Saved(await PutSchedules(client,
+            Save(NewItem("Weekly", "2026-11-16", 7, Habits(Habit(read, 2)))))));
+
+        var moved = Assert.Single(await Saved(await PutSchedules(client, Save(Reshape(schedule, "2026-11-17", 7)))));
+
+        Assert.Equal(new CycleBody(new(2026, 11, 17), new(2026, 11, 23)), moved.CurrentCycle);
+        Assert.Equal([1], Assert.Single(moved.Habits).RemovedDays);
+    }
+
+    // Weekly from Mon 2 (today Wed 18), Wednesday off ({2}). Moving this cycle's start back to Sat 14: Sat is 0,
+    // so Wednesday is 4.
+    [Fact]
+    public async Task Moving_the_start_earlier_keeps_removed_days_on_the_same_weekdays()
+    {
+        Today(2026, 11, 2);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        await Saved(await PutSchedules(client, Save(NewItem("Weekly", "2026-11-02", 7, Habits(Habit(read, 2))))));
+        Today(2026, 11, 18);
+        var schedule = Assert.Single(await ListSchedules(client));
+
+        var moved = Assert.Single(await Saved(await PutSchedules(client, Save(Reshape(schedule, "2026-11-14", 7)))));
+
+        Assert.Equal(new CycleBody(new(2026, 11, 14), new(2026, 11, 20)), moved.CurrentCycle);
+        Assert.Equal([4], Assert.Single(moved.Habits).RemovedDays);
+    }
+
+    // Removed days sent in the same save as a start move are already in the new cycle's positions: not re-mapped.
+    [Fact]
+    public async Task Removed_days_sent_with_a_start_move_are_taken_as_sent()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var schedule = Assert.Single(await Saved(await PutSchedules(client,
+            Save(NewItem("Weekly", "2026-11-16", 7, Habits(Habit(read, 2)))))));
+
+        var moved = Assert.Single(await Saved(await PutSchedules(client, Save(
+            $$"""{"id":"{{schedule.Id}}","revision":{{schedule.Revision}},"name":"Weekly","start":"2026-11-17","cycleLength":7,"habits":{{Habits(Habit(read, 2))}}}"""))));
+
+        Assert.Equal([2], Assert.Single(moved.Habits).RemovedDays);
+    }
+
+    // 7 → 5 days, same start: positions 5 and 6 no longer exist, so they're dropped; 1 stays.
+    [Fact]
+    public async Task Shortening_the_cycle_drops_removed_days_that_no_longer_fit()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var schedule = Assert.Single(await Saved(await PutSchedules(client,
+            Save(NewItem("Weekly", "2026-11-16", 7, Habits(Habit(read, 1, 5, 6)))))));
+
+        var shortened = Assert.Single(await Saved(await PutSchedules(client, Save(Reshape(schedule, "2026-11-16", 5)))));
+
+        Assert.Equal([1], Assert.Single(shortened.Habits).RemovedDays);
+    }
+
+    [Fact]
+    public async Task Lengthening_the_cycle_keeps_removed_days()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var schedule = Assert.Single(await Saved(await PutSchedules(client,
+            Save(NewItem("Five days", "2026-11-16", 5, Habits(Habit(read, 1, 4)))))));
+
+        var lengthened = Assert.Single(await Saved(await PutSchedules(client, Save(Reshape(schedule, "2026-11-16", 7)))));
+
+        Assert.Equal([1, 4], Assert.Single(lengthened.Habits).RemovedDays);
+    }
+
+    // A later cycle's copy keeps the removed days as they were (same start, same length).
+    [Fact]
+    public async Task Removed_days_are_carried_into_a_new_cycles_version_unchanged()
+    {
+        Today(2026, 11, 2);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        await Saved(await PutSchedules(client, Save(NewItem("Weekly", "2026-11-02", 7, Habits(Habit(read, 5, 6))))));
+        Today(2026, 11, 18);
+        var schedule = Assert.Single(await ListSchedules(client));
+
+        var renamed = Assert.Single(await Saved(await PutSchedules(client, Save(EditItem(schedule, habits: null, name: "Renamed")))));
+
+        Assert.Equal([5, 6], Assert.Single(renamed.Habits).RemovedDays);
+    }
 }
