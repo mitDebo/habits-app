@@ -81,6 +81,15 @@ public sealed class HabitService(HabitsDbContext db, TimeProvider clock)
             .OrderBy(h => h.CreatedAt).ThenBy(h => h.Id)
             .ToListAsync(ct);
 
+    // One of the user's habits by its lasting id (root id): its current version. Not found when it isn't the
+    // user's, doesn't exist or was deleted, all alike, so another user's habit looks exactly like a missing one.
+    public async Task<Outcome<Habit>> GetAsync(Guid userId, Guid habitId, CancellationToken ct)
+    {
+        var habit = await db.Habits.SingleOrDefaultAsync(
+            h => h.UserId == userId && h.RootId == habitId && h.SupersededAt == null, ct);
+        return habit is null ? Outcome<Habit>.NotFound() : habit;
+    }
+
     // Reads the settings for the kind; missing settings count as {} (a toggle's defaults are enough,
     // a number or choice then fails for its missing step or options). Null when they can't be read.
     private static HabitSettings? ReadSettings(string kind, JsonElement? json)
