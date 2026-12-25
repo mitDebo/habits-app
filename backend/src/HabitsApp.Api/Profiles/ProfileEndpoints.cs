@@ -57,6 +57,6 @@ public static class ProfileEndpoints
             new ProfileService.SettingsChange(body.TimeZone, body.WeekStart, body.DateFormat, body.ShortDateFormat), ct))
             .ToHttp(profile => Results.Ok(ToResponse(profile)));
 
-    private static ProfileResponse ToResponse(ProfileService.ProfileView profile) =>
+    private static ProfileResponse ToResponse(ProfileService.ProfileSnapshot profile) =>
         new(profile.TimeZone, profile.WeekStart, profile.DateFormat, profile.ShortDateFormat, profile.Today);
 }

@@ -8,8 +8,8 @@ namespace HabitsApp.Api.Profiles;
 // The rules for a user's profile: creating it on first visit, and changing its settings.
 public sealed class ProfileService(HabitsDbContext db, TimeProvider clock)
 {
-    // A profile plus "today" in its time zone.
-    public sealed record ProfileView(
+    // The profile as of right now: its settings plus "today" in its time zone.
+    public sealed record ProfileSnapshot(
         string TimeZone,
         string WeekStart,
         string DateFormat,
@@ -29,10 +29,10 @@ public sealed class ProfileService(HabitsDbContext db, TimeProvider clock)
 
     // First visit: create the profile if it's missing (with the browser's time zone and the defaults),
     // then return it. Returns the existing profile unchanged if there is one.
-    public async Task<Outcome<ProfileView>> EnsureAsync(Guid userId, string? timeZone, CancellationToken ct)
+    public async Task<Outcome<ProfileSnapshot>> EnsureAsync(Guid userId, string? timeZone, CancellationToken ct)
     {
         if (!ProfileRules.IsValidTimeZone(timeZone))
-            return Outcome<ProfileView>.Invalid(new Dictionary<string, string[]> { ["timeZone"] = [TimeZoneMessage] });
+            return Outcome<ProfileSnapshot>.Invalid(new Dictionary<string, string[]> { ["timeZone"] = [TimeZoneMessage] });
 
         var profile = await db.Profiles.FindAsync([userId], ct);
         if (profile is null)
@@ -61,15 +61,15 @@ public sealed class ProfileService(HabitsDbContext db, TimeProvider clock)
             }
         }
 
-        return View(profile);
+        return Snapshot(profile);
     }
 
     // Change only the settings sent. Any invalid field rejects the whole change.
-    public async Task<Outcome<ProfileView>> UpdateAsync(Guid userId, SettingsChange change, CancellationToken ct)
+    public async Task<Outcome<ProfileSnapshot>> UpdateAsync(Guid userId, SettingsChange change, CancellationToken ct)
     {
         var profile = await db.Profiles.FindAsync([userId], ct);
         if (profile is null)
-            return Outcome<ProfileView>.NotFound();
+            return Outcome<ProfileSnapshot>.NotFound();
 
         var errors = new Dictionary<string, string[]>();
         if (change.TimeZone is not null && !ProfileRules.IsValidTimeZone(change.TimeZone))
@@ -81,7 +81,7 @@ public sealed class ProfileService(HabitsDbContext db, TimeProvider clock)
         if (change.ShortDateFormat is not null && !ProfileRules.ShortDateFormats.Contains(change.ShortDateFormat))
             errors["shortDateFormat"] = [$"Must be one of: {string.Join(", ", ProfileRules.ShortDateFormats)}."];
         if (errors.Count > 0)
-            return Outcome<ProfileView>.Invalid(errors);
+            return Outcome<ProfileSnapshot>.Invalid(errors);
 
         profile.TimeZone = change.TimeZone ?? profile.TimeZone;
         profile.WeekStart = change.WeekStart ?? profile.WeekStart;
@@ -90,10 +90,10 @@ public sealed class ProfileService(HabitsDbContext db, TimeProvider clock)
         profile.UpdatedAt = clock.GetUtcNow();
         await db.SaveChangesAsync(ct);
 
-        return View(profile);
+        return Snapshot(profile);
     }
 
-    private ProfileView View(Profile profile) =>
+    private ProfileSnapshot Snapshot(Profile profile) =>
         new(profile.TimeZone, profile.WeekStart, profile.DateFormat, profile.ShortDateFormat,
             ProfileRules.Today(clock.GetUtcNow(), profile.TimeZone));
 }
