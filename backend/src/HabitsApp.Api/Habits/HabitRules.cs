@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using HabitsApp.Api.Outcomes;
 
 namespace HabitsApp.Api.Habits;
 
@@ -46,7 +47,6 @@ public static class HabitRules
         "wheel",
     ];
 
-    private static readonly IReadOnlyDictionary<string, string[]> NoErrors = new Dictionary<string, string[]>();
 
     // Length as a person counts it: one emoji (even 👨‍👩‍👧 or 👍🏽) is one character.
     // .NET's text elements are Unicode extended grapheme clusters, which group skin tones,
@@ -107,10 +107,10 @@ public static class HabitRules
     public static IReadOnlyDictionary<string, string[]> ValidateName(string? name)
     {
         if (string.IsNullOrEmpty(name))
-            return Error("name", "A name is required.");
+            return ValidationErrors.For("name", "A name is required.");
         if (TextLength(name) > MaxNameLength)
-            return Error("name", $"A name can be at most {MaxNameLength} characters.");
-        return NoErrors;
+            return ValidationErrors.For("name", $"A name can be at most {MaxNameLength} characters.");
+        return ValidationErrors.None;
     }
 
     // The kind's settings. Expects text already trimmed (blank optional text = null).
@@ -124,8 +124,8 @@ public static class HabitRules
 
     private static IReadOnlyDictionary<string, string[]> ValidateToggle(ToggleSettings toggle) =>
         ToggleMarks.Contains(toggle.Mark)
-            ? NoErrors
-            : Error("settings.mark", "The mark must be ✓ or ✗.");
+            ? ValidationErrors.None
+            : ValidationErrors.For("settings.mark", "The mark must be ✓ or ✗.");
 
     private static IReadOnlyDictionary<string, string[]> ValidateNumber(NumberSettings number)
     {
@@ -190,6 +190,4 @@ public static class HabitRules
         else if (TextLength(label) > MaxLabelLength)
             errors[field] = [$"A label can be at most {MaxLabelLength} characters."];
     }
-
-    private static Dictionary<string, string[]> Error(string field, string message) => new() { [field] = [message] };
 }
