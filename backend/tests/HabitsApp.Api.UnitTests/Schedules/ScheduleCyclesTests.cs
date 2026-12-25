@@ -7,11 +7,11 @@ public class ScheduleCyclesTests
 {
     private static DateOnly D(int year, int month, int day) => new(year, month, day);
 
-    private static readonly ScheduleSetup WeeklyFromMon2Nov = new(D(2026, 11, 2), 7);
+    private static readonly CyclePattern WeeklyFromMon2Nov = new(D(2026, 11, 2), 7);
 
     // ---- the cycle containing a date ----
 
-    public static TheoryData<ScheduleSetup, DateOnly, DateOnly, DateOnly> Cycles => new()
+    public static TheoryData<CyclePattern, DateOnly, DateOnly, DateOnly> Cycles => new()
     {
         { WeeklyFromMon2Nov, D(2026, 11, 18), D(2026, 11, 16), D(2026, 11, 22) },             // the spec's weekly example
         { new(D(2026, 6, 4), 9), D(2026, 6, 13), D(2026, 6, 13), D(2026, 6, 21) },              // the spec's 9-day example
@@ -27,14 +27,14 @@ public class ScheduleCyclesTests
     [Theory]
     [MemberData(nameof(Cycles))]
     public void CycleOn_finds_the_cycle_containing_the_date(
-        ScheduleSetup setup, DateOnly date, DateOnly first, DateOnly last)
+        CyclePattern pattern, DateOnly date, DateOnly first, DateOnly last)
     {
-        Assert.Equal(new Cycle(first, last), ScheduleCycles.CycleOn(setup, date));
+        Assert.Equal(new Cycle(first, last), ScheduleCycles.CycleOn(pattern, date));
     }
 
     // ---- a date's position in its cycle ----
 
-    public static TheoryData<ScheduleSetup, DateOnly, int> Positions => new()
+    public static TheoryData<CyclePattern, DateOnly, int> Positions => new()
     {
         { WeeklyFromMon2Nov, D(2026, 11, 16), 0 },
         { WeeklyFromMon2Nov, D(2026, 11, 18), 2 },
@@ -44,9 +44,9 @@ public class ScheduleCyclesTests
 
     [Theory]
     [MemberData(nameof(Positions))]
-    public void DayInCycle_counts_from_0_at_the_cycle_start(ScheduleSetup setup, DateOnly date, int expected)
+    public void DayInCycle_counts_from_0_at_the_cycle_start(CyclePattern pattern, DateOnly date, int expected)
     {
-        Assert.Equal(expected, ScheduleCycles.DayInCycle(setup, date));
+        Assert.Equal(expected, ScheduleCycles.DayInCycle(pattern, date));
     }
 
     [Fact]
@@ -69,8 +69,8 @@ public class ScheduleCyclesTests
     [Fact]
     public void An_edit_mid_cycle_applies_from_that_cycle_and_earlier_cycles_keep_the_old_version()
     {
-        var edited = new ScheduleSetup(D(2026, 11, 16), 7);
-        ScheduleSetup[] versions = [WeeklyFromMon2Nov, edited];
+        var edited = new CyclePattern(D(2026, 11, 16), 7);
+        CyclePattern[] versions = [WeeklyFromMon2Nov, edited];
 
         Assert.Equal(new ResolvedCycle(edited, new(D(2026, 11, 16), D(2026, 11, 22))),
             ScheduleCycles.Resolve(versions, D(2026, 11, 18)));
@@ -81,7 +81,7 @@ public class ScheduleCyclesTests
     [Fact]
     public void A_shorter_cycle_counts_from_where_it_took_over()
     {
-        var fiveDays = new ScheduleSetup(D(2026, 11, 16), 5);
+        var fiveDays = new CyclePattern(D(2026, 11, 16), 5);
 
         var resolved = ScheduleCycles.Resolve([WeeklyFromMon2Nov, fiveDays], D(2026, 11, 22));
 
@@ -92,8 +92,8 @@ public class ScheduleCyclesTests
     [Fact]
     public void Moving_the_start_later_leaves_a_cut_short_cycle_on_the_old_version()
     {
-        var fromThu19 = new ScheduleSetup(D(2026, 11, 19), 7);
-        ScheduleSetup[] versions = [WeeklyFromMon2Nov, fromThu19];
+        var fromThu19 = new CyclePattern(D(2026, 11, 19), 7);
+        CyclePattern[] versions = [WeeklyFromMon2Nov, fromThu19];
 
         Assert.Equal(new ResolvedCycle(WeeklyFromMon2Nov, new(D(2026, 11, 16), D(2026, 11, 18))),
             ScheduleCycles.Resolve(versions, D(2026, 11, 17)));
@@ -105,8 +105,8 @@ public class ScheduleCyclesTests
     [Fact]
     public void Moving_the_start_earlier_takes_over_the_previous_cycles_last_days()
     {
-        var fromSat14 = new ScheduleSetup(D(2026, 11, 14), 7);
-        ScheduleSetup[] versions = [WeeklyFromMon2Nov, fromSat14];
+        var fromSat14 = new CyclePattern(D(2026, 11, 14), 7);
+        CyclePattern[] versions = [WeeklyFromMon2Nov, fromSat14];
 
         Assert.Equal(new ResolvedCycle(WeeklyFromMon2Nov, new(D(2026, 11, 9), D(2026, 11, 13))),
             ScheduleCycles.Resolve(versions, D(2026, 11, 13)));
@@ -125,7 +125,7 @@ public class ScheduleCyclesTests
     [Fact]
     public void Versions_can_be_given_in_any_order()
     {
-        var edited = new ScheduleSetup(D(2026, 11, 16), 7);
+        var edited = new CyclePattern(D(2026, 11, 16), 7);
 
         var resolved = ScheduleCycles.Resolve([edited, WeeklyFromMon2Nov], D(2026, 11, 10));
 

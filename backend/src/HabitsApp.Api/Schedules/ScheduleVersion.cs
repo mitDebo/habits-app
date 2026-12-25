@@ -1,6 +1,6 @@
 namespace HabitsApp.Api.Schedules;
 
-// A schedule's setup from one cycle on: a row in habits.schedule_versions. The version in effect on a day
+// A schedule's settings from one cycle on: a row in habits.schedule_versions. The version in effect on a day
 // is the one with the latest EffectiveFrom on or before it (see ScheduleCycles.Resolve).
 public class ScheduleVersion
 {
@@ -19,5 +19,5 @@ public class ScheduleVersion
 
     public DateTimeOffset CreatedAt { get; set; }
 
-    public ScheduleSetup Setup => new(EffectiveFrom, CycleLengthDays);
+    public CyclePattern Pattern => new(EffectiveFrom, CycleLengthDays);
 }

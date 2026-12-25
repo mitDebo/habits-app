@@ -259,7 +259,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         if (upcoming is not null)
             return (upcoming, Before(upcoming));
 
-        var resolved = ScheduleCycles.Resolve([.. versions.Select(v => v.Setup)], today);
+        var resolved = ScheduleCycles.Resolve([.. versions.Select(v => v.Pattern)], today);
         var current = versions.Single(v => v.EffectiveFrom == resolved.Version.EffectiveFrom);
         return current.EffectiveFrom == resolved.Cycle.First
             ? (current, Before(current))
@@ -323,11 +323,11 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         var upcoming = versions.Where(v => v.EffectiveFrom > today).MinBy(v => v.EffectiveFrom);
         if (upcoming is not null)
         {
-            var first = ScheduleCycles.CycleOn(upcoming.Setup, upcoming.EffectiveFrom);
+            var first = ScheduleCycles.CycleOn(upcoming.Pattern, upcoming.EffectiveFrom);
             return new(schedule.Id, schedule.Revision, upcoming.Name, upcoming.CycleLengthDays, first, Started: false);
         }
 
-        var resolved = ScheduleCycles.Resolve([.. versions.Select(v => v.Setup)], today);
+        var resolved = ScheduleCycles.Resolve([.. versions.Select(v => v.Pattern)], today);
         var current = versions.Single(v => v.EffectiveFrom == resolved.Version.EffectiveFrom);
         return new(schedule.Id, schedule.Revision, current.Name, current.CycleLengthDays, resolved.Cycle, Started: true);
     }
