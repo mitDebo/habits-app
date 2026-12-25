@@ -20,7 +20,7 @@ public sealed class ScheduleVersionConfiguration : IEntityTypeConfiguration<Sche
         version.Property(v => v.EffectiveFrom).HasColumnName("effective_from");
         version.Property(v => v.CycleLengthDays).HasColumnName("cycle_length_days");
         version.Property(v => v.CreatedAt).HasColumnName("created_at");
-        version.Ignore(v => v.Setup);
+        version.Ignore(v => v.Pattern);
 
         // Foreign keys stay inside the habits schema; nothing is ever hard-deleted, so no cascades.
         version.HasOne<Schedule>().WithMany().HasForeignKey(v => v.ScheduleId)

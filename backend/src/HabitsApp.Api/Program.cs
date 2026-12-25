@@ -1,6 +1,7 @@
 using HabitsApp.Api.Data;
 using HabitsApp.Api.Data.HealthChecks;
 using HabitsApp.Api.Habits;
+using HabitsApp.Api.Json;
 using HabitsApp.Api.Profiles;
 using HabitsApp.Api.Schedules;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -49,15 +50,24 @@ builder.Services.AddAuthorizationBuilder()
 
 var app = builder.Build();
 
+// Keep request bodies readable after binding, so UnknownFieldsFilter can check them for unknown fields.
+app.Use((context, next) =>
+{
+    context.Request.EnableBuffering();
+    return next(context);
+});
+
 app.UseAuthentication();
 app.UseAuthorization();
 
 // The only anonymous endpoint: 200 when the database is reachable, 503 otherwise.
 app.MapHealthChecks("/api/health").AllowAnonymous();
 
-app.MapProfileEndpoints();
-app.MapHabitEndpoints();
-app.MapScheduleEndpoints();
+// Every feature endpoint: a JSON body with a field we don't know is a 400 naming it.
+var api = app.MapGroup("").AddEndpointFilterFactory(UnknownFieldsFilter.Create);
+api.MapProfileEndpoints();
+api.MapHabitEndpoints();
+api.MapScheduleEndpoints();
 
 app.Run();
 

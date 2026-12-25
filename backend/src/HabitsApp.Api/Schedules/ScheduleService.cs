@@ -9,34 +9,48 @@ namespace HabitsApp.Api.Schedules;
 // The rules for a user's schedules: how they stand today, and edit-mode Save.
 public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
 {
-    // One schedule in an edit-mode Save. No id: a new schedule. Id + version: an edit (full new state),
+    // One schedule in an edit-mode Save. No id: a new schedule. Id + revision: an edit (full new state),
     // or a delete when Deleted is true. Start is the first day of the current cycle after the save.
-    public sealed record Change(Guid? Id, int? Version, string? Name, DateOnly? Start, int? CycleLength, bool Deleted);
+    public sealed record Change(
+        Guid? Id,
+        int? Revision,
+        string? Name,
+        DateOnly? Start,
+        int? CycleLength,
+        bool Deleted
+    );
 
     // A schedule as it stands today.
-    public sealed record ScheduleView(Guid Id, int Version, string Name, int CycleLength, Cycle CurrentCycle, bool Started);
+    public sealed record CurrentSchedule(
+        Guid Id,
+        int Revision,
+        string Name,
+        int CycleLength,
+        Cycle CurrentCycle,
+        bool Started
+    );
 
     // The user's active schedules as they stand today (in the profile's time zone), oldest first.
     // Not found when there's no profile yet: "today" needs its time zone.
-    public async Task<Outcome<List<ScheduleView>>> ListAsync(Guid userId, CancellationToken ct)
+    public async Task<Outcome<List<CurrentSchedule>>> ListAsync(Guid userId, CancellationToken ct)
     {
         var profile = await db.Profiles.FindAsync([userId], ct);
         if (profile is null)
-            return Outcome<List<ScheduleView>>.NotFound();
+            return Outcome<List<CurrentSchedule>>.NotFound();
 
-        return await Current(profile, ct);
+        return await CurrentSchedules(profile, ct);
     }
 
     // Edit-mode Save: only the schedules that changed. All or nothing; answers with the full list.
-    public async Task<Outcome<List<ScheduleView>>> SaveAsync(Guid userId, IReadOnlyList<Change> changes, CancellationToken ct)
+    public async Task<Outcome<List<CurrentSchedule>>> SaveAsync(Guid userId, IReadOnlyList<Change> changes, CancellationToken ct)
     {
         var profile = await db.Profiles.FindAsync([userId], ct);
         if (profile is null)
-            return Outcome<List<ScheduleView>>.NotFound();
+            return Outcome<List<CurrentSchedule>>.NotFound();
 
         var lastPosition = await db.Schedules
             .Where(s => s.UserId == profile.UserId)
-            .MaxAsync(s => (short?)s.Position, ct) ?? (short)0;
+            .MaxAsync(s => (int?)s.Position, ct) ?? 0;
         var now = clock.GetUtcNow();
         var ids = changes.Where(c => c.Id is not null).Select(c => c.Id!.Value).ToList();
         var existing = await db.Schedules
@@ -68,9 +82,9 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
 
         // All or nothing: any problem with any change rejects the whole save, and nothing staged is written.
         if (save.NotFound)
-            return Outcome<List<ScheduleView>>.NotFound();
+            return Outcome<List<CurrentSchedule>>.NotFound();
         if (save.Conflict)
-            return Outcome<List<ScheduleView>>.Conflict();
+            return Outcome<List<CurrentSchedule>>.Conflict();
 
         var activeAfterSave = await db.Schedules.CountAsync(s => s.UserId == profile.UserId, ct)
             + changes.Count(c => KindOf(c) == ChangeKind.New)
@@ -78,10 +92,10 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         save.AddErrors("schedules", ScheduleRules.ValidateScheduleCount(activeAfterSave), prefixField: false);
 
         if (save.Errors.Count > 0)
-            return Outcome<List<ScheduleView>>.Invalid(save.Errors);
+            return Outcome<List<CurrentSchedule>>.Invalid(save.Errors);
 
         // One SaveChanges is one transaction. A save that raced another one fails here instead of
-        // overwriting it: a version that changed underneath (EF's concurrency token), or two new
+        // overwriting it: a revision that changed underneath (EF's concurrency token), or two new
         // schedules taking the same position (the unique index). Either way: 409, nothing written.
         try
         {
@@ -89,14 +103,14 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         }
         catch (DbUpdateConcurrencyException)
         {
-            return Outcome<List<ScheduleView>>.Conflict();
+            return Outcome<List<CurrentSchedule>>.Conflict();
         }
         catch (DbUpdateException e) when (e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
-            return Outcome<List<ScheduleView>>.Conflict();
+            return Outcome<List<CurrentSchedule>>.Conflict();
         }
 
-        return await Current(profile, ct);
+        return await CurrentSchedules(profile, ct);
     }
 
     private enum ChangeKind { New, Edit, Delete }
@@ -113,7 +127,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         Guid userId,
         DateTimeOffset now,
         DateOnly today,
-        short lastPosition,
+        int lastPosition,
         IReadOnlyDictionary<Guid, Schedule> schedules,
         ILookup<Guid, ScheduleVersion> versions)
     {
@@ -130,11 +144,11 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         // A change named a schedule that isn't the user's (or doesn't exist): 404.
         public bool NotFound { get; set; }
 
-        // A change was based on an out-of-date version of its schedule: 409.
+        // A change was based on an out-of-date revision of its schedule: 409.
         public bool Conflict { get; set; }
 
         // New schedules go after the highest active position, in the order sent.
-        public short NextPosition() => ++lastPosition;
+        public int NextPosition() => ++lastPosition;
 
         public void AddErrors(string prefix, IReadOnlyDictionary<string, string[]> errors, bool prefixField = true)
         {
@@ -158,7 +172,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         return save.Errors.Count == errorsBefore;
     }
 
-    // A new schedule: version 1, the next position, and its first version from the given start.
+    // A new schedule: revision 1, the next position, and its first version from the given start.
     private static void AddSchedule(PendingSave save, Change change, string prefix)
     {
         var name = change.Name?.Trim();
@@ -169,7 +183,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         {
             Id = Guid.CreateVersion7(),
             UserId = save.UserId,
-            Version = 1,
+            Revision = 1,
             Position = save.NextPosition(),
             CreatedAt = save.Now,
         };
@@ -230,7 +244,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
             });
         }
 
-        schedule.Version++;
+        schedule.Revision++;
     }
 
     // Which version an edit changes in place (null: a new version is added), and the version the changed
@@ -245,8 +259,8 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         if (upcoming is not null)
             return (upcoming, Before(upcoming));
 
-        var resolved = ScheduleCycles.Resolve([.. versions.Select(v => v.Setup)], today);
-        var current = versions.Single(v => v.EffectiveFrom == resolved.Version.EffectiveFrom);
+        var resolved = ScheduleCycles.Resolve([.. versions.Select(v => v.Pattern)], today);
+        var current = versions.Single(v => v.EffectiveFrom == resolved.Pattern.EffectiveFrom);
         return current.EffectiveFrom == resolved.Cycle.First
             ? (current, Before(current))
             : (null, current);
@@ -259,12 +273,12 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
             return;
 
         schedule.DeletedAt = save.Now;
-        schedule.Version++;
+        schedule.Revision++;
     }
 
     // The user's schedule an edit or delete names, if it exists and the change was based on its current
-    // version. Otherwise null, with the save marked not found (someone else's or missing), as a conflict
-    // (stale version), or with an error (no version sent).
+    // revision. Otherwise null, with the save marked not found (someone else's or missing), as a conflict
+    // (stale revision), or with an error (no revision sent).
     private static Schedule? ExistingSchedule(PendingSave save, Change change, string prefix)
     {
         if (!save.Schedules.TryGetValue(change.Id!.Value, out var schedule))
@@ -272,12 +286,12 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
             save.NotFound = true;
             return null;
         }
-        if (change.Version is not { } version)
+        if (change.Revision is not { } revision)
         {
-            save.Errors[$"{prefix}.version"] = ["The version the change was based on is required."];
+            save.Errors[$"{prefix}.revision"] = ["The revision the change was based on is required."];
             return null;
         }
-        if (version != schedule.Version)
+        if (revision != schedule.Revision)
         {
             save.Conflict = true;
             return null;
@@ -286,7 +300,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
     }
 
     // Every active schedule as it stands today, oldest first.
-    private async Task<List<ScheduleView>> Current(Profile profile, CancellationToken ct)
+    private async Task<List<CurrentSchedule>> CurrentSchedules(Profile profile, CancellationToken ct)
     {
         var today = ProfileRules.Today(clock.GetUtcNow(), profile.TimeZone);
 
@@ -298,23 +312,23 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         var versions = (await db.ScheduleVersions.Where(v => ids.Contains(v.ScheduleId)).ToListAsync(ct))
             .ToLookup(v => v.ScheduleId);
 
-        return [.. schedules.Select(s => View(s, [.. versions[s.Id]], today))];
+        return [.. schedules.Select(s => AsOf(s, [.. versions[s.Id]], today))];
     }
 
     // What a schedule shows today. Normally the version in effect and the cycle containing today. If a version
     // starts after today (a schedule that hasn't started, or a start moved past today), it shows that
     // upcoming version's first cycle instead, as not started; the days before it stay with the old version.
-    private static ScheduleView View(Schedule schedule, List<ScheduleVersion> versions, DateOnly today)
+    private static CurrentSchedule AsOf(Schedule schedule, List<ScheduleVersion> versions, DateOnly today)
     {
         var upcoming = versions.Where(v => v.EffectiveFrom > today).MinBy(v => v.EffectiveFrom);
         if (upcoming is not null)
         {
-            var first = ScheduleCycles.CycleOn(upcoming.Setup, upcoming.EffectiveFrom);
-            return new(schedule.Id, schedule.Version, upcoming.Name, upcoming.CycleLengthDays, first, Started: false);
+            var first = ScheduleCycles.CycleOn(upcoming.Pattern, upcoming.EffectiveFrom);
+            return new(schedule.Id, schedule.Revision, upcoming.Name, upcoming.CycleLengthDays, first, Started: false);
         }
 
-        var resolved = ScheduleCycles.Resolve([.. versions.Select(v => v.Setup)], today);
-        var current = versions.Single(v => v.EffectiveFrom == resolved.Version.EffectiveFrom);
-        return new(schedule.Id, schedule.Version, current.Name, current.CycleLengthDays, resolved.Cycle, Started: true);
+        var resolved = ScheduleCycles.Resolve([.. versions.Select(v => v.Pattern)], today);
+        var current = versions.Single(v => v.EffectiveFrom == resolved.Pattern.EffectiveFrom);
+        return new(schedule.Id, schedule.Revision, current.Name, current.CycleLengthDays, resolved.Cycle, Started: true);
     }
 }

@@ -8,7 +8,7 @@ public abstract record HabitSettings;
 public sealed record ToggleSettings(string Mark = "✓") : HabitSettings;
 
 // Number: a value per day. Steps count from Min (or 0 when there's no Min). The end labels
-// ("Awful" … "Great") only make sense when both ends are set. Show: entry / dial / slider.
+// ("Awful" … "Great") only make sense when both ends are set. DisplayType: entry / dial / slider.
 public sealed record NumberSettings(
     decimal Step,
     decimal? Min = null,
@@ -16,10 +16,17 @@ public sealed record NumberSettings(
     string? Unit = null,
     string? MinLabel = null,
     string? MaxLabel = null,
-    string Show = "entry") : HabitSettings;
+    string DisplayType = "entry"
+) : HabitSettings;
 
-// Choice: one emoji per day, from the options, in the order given. Show: buttons / dropdown / wheel.
-public sealed record ChoiceSettings(IReadOnlyList<ChoiceOption> Options, string Show = "buttons") : HabitSettings;
+// Choice: one emoji per day, from the options, in the order given. DisplayType: buttons / dropdown / wheel.
+public sealed record ChoiceSettings(
+    IReadOnlyList<ChoiceOption> Options,
+    string DisplayType = "buttons"
+) : HabitSettings;
 
 // One choice option: exactly one emoji (what the grid shows), with an optional name.
-public sealed record ChoiceOption(string Emoji, string? Name = null);
+public sealed record ChoiceOption(
+    string Emoji,
+    string? Name = null
+);

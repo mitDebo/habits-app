@@ -39,4 +39,14 @@ public abstract class ApiTest(HabitsApiFactory factory) : IClassFixture<HabitsAp
         var problem = await response.Content.ReadFromJsonAsync<HttpValidationProblemDetails>(Ct);
         Assert.Contains(field, problem!.Errors.Keys);
     }
+
+    // A 400 naming the given field (its path in the JSON) as one the API doesn't know.
+    protected static async Task AssertUnknownField(HttpResponseMessage response, string field)
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<HttpValidationProblemDetails>(Ct);
+        Assert.True(problem!.Errors.TryGetValue(field, out var messages),
+            $"Expected an error on {field} but got: {string.Join(", ", problem.Errors.Keys)}");
+        Assert.Equal(["Unknown field."], messages);
+    }
 }

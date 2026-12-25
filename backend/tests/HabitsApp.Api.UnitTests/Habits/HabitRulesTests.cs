@@ -84,8 +84,8 @@ public class HabitRulesTests
         new NumberSettings(Step: 4m, Min: 1m, Max: 10m),          // max off-step: highest reachable is 9
         new NumberSettings(Step: 0.5m, Min: -5m, Max: 5m),
         new NumberSettings(Step: 1m, Min: 1m, Max: 5m, MinLabel: "Awful", MaxLabel: "Great"),
-        new NumberSettings(Step: 1m, Min: 0m, Max: 10m, Show: "slider"),
-        new NumberSettings(Step: 1m, Show: "dial"),               // a dial doesn't need ends
+        new NumberSettings(Step: 1m, Min: 0m, Max: 10m, DisplayType: "slider"),
+        new NumberSettings(Step: 1m, DisplayType: "dial"),               // a dial doesn't need ends
         new NumberSettings(Step: 1m, Min: 0m),                    // one end only
         new NumberSettings(Step: 1m, Unit: "Fifteen chars!!"),
     };
@@ -109,8 +109,8 @@ public class HabitRulesTests
         { new NumberSettings(Step: 1m, Max: 5m, MaxLabel: "Great"), "settings.maxLabel" },
         { new NumberSettings(Step: 1m, Min: 1m, Max: 5m, MinLabel: "Sixteen chars!!!"), "settings.minLabel" },
         { new NumberSettings(Step: 1m, Min: 1m, Max: 5m, MaxLabel: "Sixteen chars!!!"), "settings.maxLabel" },
-        { new NumberSettings(Step: 1m, Show: "box"), "settings.show" },
-        { new NumberSettings(Step: 1m, Min: 0m, Show: "slider"), "settings.show" },     // a slider needs both ends
+        { new NumberSettings(Step: 1m, DisplayType: "box"), "settings.displayType" },
+        { new NumberSettings(Step: 1m, Min: 0m, DisplayType: "slider"), "settings.displayType" },     // a slider needs both ends
     };
 
     [Theory]
@@ -159,8 +159,8 @@ public class HabitRulesTests
         Choice("😀", "🙂", "😐", "🙁", "😞"),
         Choice("👍🏽", "👎🏽", "🇺🇸", "1️⃣"),
         new ChoiceSettings([new("🥗", "Salad"), new("🍔", "Twenty characters!!!")]), // name exactly 20
-        Choice("🥗", "🍔") with { Show = "dropdown" },
-        Choice("🥗", "🍔") with { Show = "wheel" },
+        Choice("🥗", "🍔") with { DisplayType = "dropdown" },
+        Choice("🥗", "🍔") with { DisplayType = "wheel" },
     };
 
     [Theory]
@@ -179,7 +179,7 @@ public class HabitRulesTests
         { Choice("🥗", ""), "settings.options[1].emoji" },
         { Choice("🥗", "🍔", "🥗"), "settings.options[2].emoji" },   // no two the same
         { new ChoiceSettings([new("🥗", "Twenty-one characters"), new("🍔")]), "settings.options[0].name" },
-        { Choice("🥗", "🍔") with { Show = "list" }, "settings.show" },
+        { Choice("🥗", "🍔") with { DisplayType = "list" }, "settings.displayType" },
     };
 
     [Theory]

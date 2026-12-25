@@ -10,12 +10,21 @@ namespace HabitsApp.Api.Habits;
 public static class HabitEndpoints
 {
     // POST body. Settings stay raw JSON until the kind is known, so a bad kind is a clean 400 on "kind".
-    public sealed record CreateHabitRequest(string? Name, string? Kind, JsonElement? Settings);
+    public sealed record CreateHabitRequest(
+        string? Name,
+        string? Kind,
+        JsonElement? Settings
+    );
 
-    // What both endpoints return. Id is the habit's lasting identity (its root id).
+    // What every habit endpoint returns. Id is the habit's lasting identity (its root id).
     // Schedules is always empty until slice 4 puts habits into schedules.
     public sealed record HabitResponse(
-        Guid Id, string Kind, string Name, JsonElement Settings, IReadOnlyList<Guid> Schedules);
+        Guid Id,
+        string Kind,
+        string Name,
+        JsonElement Settings,
+        IReadOnlyList<Guid> Schedules
+    );
 
     // Handler parameters always say where they come from: [FromBody], [FromServices], [FromRoute],
     // [FromQuery]. ClaimsPrincipal and CancellationToken come from the request and take no attribute.
@@ -23,6 +32,7 @@ public static class HabitEndpoints
     {
         app.MapPost("/api/habits", CreateHabit);
         app.MapGet("/api/habits", ListHabits);
+        app.MapGet("/api/habits/{habitId:guid}", GetHabit);
         return app;
     }
 
@@ -41,6 +51,14 @@ public static class HabitEndpoints
         [FromServices] HabitService habits,
         CancellationToken ct) =>
         Results.Ok((await habits.ListAsync(user.UserId(), ct)).Select(ToResponse).ToList());
+
+    // One habit by its id (the root id). 404 when it isn't the caller's, doesn't exist or was deleted.
+    private static async Task<IResult> GetHabit(
+        [FromRoute] Guid habitId,
+        ClaimsPrincipal user,
+        [FromServices] HabitService habits,
+        CancellationToken ct) =>
+        (await habits.GetAsync(user.UserId(), habitId, ct)).ToHttp(habit => Results.Ok(ToResponse(habit)));
 
     private static HabitResponse ToResponse(Habit habit)
     {

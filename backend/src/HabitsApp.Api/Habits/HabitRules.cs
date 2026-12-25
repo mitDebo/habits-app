@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using HabitsApp.Api.Outcomes;
 
 namespace HabitsApp.Api.Habits;
 
@@ -16,18 +17,36 @@ public static class HabitRules
     public const int MaxOptionNameLength = 20;
 
     // Every kind, in the order the app offers them. Feeds the "kind" check constraint.
-    public static IReadOnlyList<string> Kinds { get; } = ["toggle", "number", "choice"];
+    public static IReadOnlyList<string> Kinds { get; } =
+    [
+        "toggle",
+        "number",
+        "choice",
+    ];
 
     // The marks a toggle may use: a check, or a cross ("crossed off", not "missed").
-    public static IReadOnlyList<string> ToggleMarks { get; } = ["✓", "✗"];
+    public static IReadOnlyList<string> ToggleMarks { get; } =
+    [
+        "✓",
+        "✗",
+    ];
 
     // How a number is recorded; the first is the default.
-    public static IReadOnlyList<string> NumberShows { get; } = ["entry", "dial", "slider"];
+    public static IReadOnlyList<string> NumberDisplayTypes { get; } =
+    [
+        "entry",
+        "dial",
+        "slider",
+    ];
 
     // How a choice is recorded; the first is the default.
-    public static IReadOnlyList<string> ChoiceShows { get; } = ["buttons", "dropdown", "wheel"];
+    public static IReadOnlyList<string> ChoiceDisplayTypes { get; } =
+    [
+        "buttons",
+        "dropdown",
+        "wheel",
+    ];
 
-    private static readonly IReadOnlyDictionary<string, string[]> NoErrors = new Dictionary<string, string[]>();
 
     // Length as a person counts it: one emoji (even 👨‍👩‍👧 or 👍🏽) is one character.
     // .NET's text elements are Unicode extended grapheme clusters, which group skin tones,
@@ -88,10 +107,10 @@ public static class HabitRules
     public static IReadOnlyDictionary<string, string[]> ValidateName(string? name)
     {
         if (string.IsNullOrEmpty(name))
-            return Error("name", "A name is required.");
+            return ValidationError.On("name", "A name is required.");
         if (TextLength(name) > MaxNameLength)
-            return Error("name", $"A name can be at most {MaxNameLength} characters.");
-        return NoErrors;
+            return ValidationError.On("name", $"A name can be at most {MaxNameLength} characters.");
+        return ValidationError.None;
     }
 
     // The kind's settings. Expects text already trimmed (blank optional text = null).
@@ -105,8 +124,8 @@ public static class HabitRules
 
     private static IReadOnlyDictionary<string, string[]> ValidateToggle(ToggleSettings toggle) =>
         ToggleMarks.Contains(toggle.Mark)
-            ? NoErrors
-            : Error("settings.mark", "The mark must be ✓ or ✗.");
+            ? ValidationError.None
+            : ValidationError.On("settings.mark", "The mark must be ✓ or ✗.");
 
     private static IReadOnlyDictionary<string, string[]> ValidateNumber(NumberSettings number)
     {
@@ -127,10 +146,10 @@ public static class HabitRules
         CheckLabel(errors, "settings.minLabel", number.MinLabel, bothEnds);
         CheckLabel(errors, "settings.maxLabel", number.MaxLabel, bothEnds);
 
-        if (!NumberShows.Contains(number.Show))
-            errors["settings.show"] = ["Show must be entry, dial or slider."];
-        else if (number.Show == "slider" && !bothEnds)
-            errors["settings.show"] = ["A slider needs both a min and a max."];
+        if (!NumberDisplayTypes.Contains(number.DisplayType))
+            errors["settings.displayType"] = ["The display type must be entry, dial or slider."];
+        else if (number.DisplayType == "slider" && !bothEnds)
+            errors["settings.displayType"] = ["A slider needs both a min and a max."];
 
         return errors;
     }
@@ -155,8 +174,8 @@ public static class HabitRules
                 errors[$"settings.options[{i}].name"] = [$"An option name can be at most {MaxOptionNameLength} characters."];
         }
 
-        if (!ChoiceShows.Contains(choice.Show))
-            errors["settings.show"] = ["Show must be buttons, dropdown or wheel."];
+        if (!ChoiceDisplayTypes.Contains(choice.DisplayType))
+            errors["settings.displayType"] = ["The display type must be buttons, dropdown or wheel."];
 
         return errors;
     }
@@ -171,6 +190,4 @@ public static class HabitRules
         else if (TextLength(label) > MaxLabelLength)
             errors[field] = [$"A label can be at most {MaxLabelLength} characters."];
     }
-
-    private static Dictionary<string, string[]> Error(string field, string message) => new() { [field] = [message] };
 }

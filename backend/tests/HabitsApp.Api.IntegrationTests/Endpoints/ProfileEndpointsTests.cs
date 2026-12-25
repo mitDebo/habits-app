@@ -17,7 +17,12 @@ public class ProfileEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     private static readonly DateTimeOffset EarlyOnThe17thUtc = new(2026, 11, 17, 3, 0, 0, TimeSpan.Zero);
 
     private sealed record ProfileBody(
-        string TimeZone, string WeekStart, string DateFormat, string ShortDateFormat, DateOnly Today);
+        string TimeZone,
+        string WeekStart,
+        string DateFormat,
+        string ShortDateFormat,
+        DateOnly Today
+    );
 
     private static async Task<ProfileBody> ReadProfile(HttpResponseMessage response)
     {
@@ -231,5 +236,31 @@ public class ProfileEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         var response = await PatchMe(client, """{"weekStart":"monday"}""");
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    // ---- unknown fields --------------------------------------------------------------------
+    // A field the API doesn't know is a 400 naming it, never silently ignored (decided Dec 25, PR #41 phase 2).
+
+    [Fact]
+    public async Task Post_with_an_unknown_field_is_400_naming_it_and_creates_nothing()
+    {
+        var client = UserWithoutProfile();
+
+        var response = await SendJson(client, HttpMethod.Post, "/api/me", $$"""{"timeZone":"{{NewYork}}","colour":"red"}""");
+
+        await AssertUnknownField(response, "colour");
+        Assert.Equal(HttpStatusCode.NotFound, (await PatchMe(client, "{}")).StatusCode);   // still no profile
+    }
+
+    [Fact]
+    public async Task Patch_with_an_unknown_field_is_400_naming_it_and_saves_nothing()
+    {
+        var client = UserWithoutProfile();
+        await ReadProfile(await PostMe(client, new { timeZone = NewYork }));
+
+        var response = await PatchMe(client, $$"""{"timeZon":"{{London}}"}""");
+
+        await AssertUnknownField(response, "timeZon");
+        Assert.Equal(NewYork, (await ReadProfile(await PostMe(client, new { timeZone = NewYork }))).TimeZone);
     }
 }

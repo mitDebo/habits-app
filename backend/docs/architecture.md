@@ -7,7 +7,8 @@ The API is one project, `HabitsApp.Api`, organized **by feature**. Namespaces fo
 HabitsApp.Api/
   Program.cs          wiring only: services, auth, endpoint mapping
   Auth/               signed-in user helpers (ClaimsPrincipal.UserId())
-  Outcomes/           Outcome<T> and its ToHttp mapping
+  Outcomes/           Outcome<T> and its ToHttp mapping; ValidationError (None, On)
+  Json/               unknown-field checks for request bodies (UnknownFields, UnknownFieldsFilter)
   Data/               everything EF
     HabitsDbContext.cs, HabitsDbContextFactory.cs
     Configurations/   one IEntityTypeConfiguration per entity
@@ -54,6 +55,13 @@ validation errors → 400 validation problem, conflict → 409:
 ```csharp
 return outcome.ToHttp(habit => Results.Created($"/api/habits/{habit.RootId}", ToResponse(habit)));
 ```
+
+## Unknown fields
+
+A JSON field the API doesn't know is a 400 naming it by its path ("Unknown field."), never silently ignored:
+`colour`, `schedules[0].nmae`, `settings.options[1].label`. Request bodies are checked by `UnknownFieldsFilter`
+on every feature endpoint (mapped through one group in `Program.cs`); a habit's settings are checked by
+`HabitService` against the kind's settings type. Known fields are still matched in any letter case.
 
 ## Who can see what
 
