@@ -107,9 +107,9 @@ public static class HabitRules
     public static IReadOnlyDictionary<string, string[]> ValidateName(string? name)
     {
         if (string.IsNullOrEmpty(name))
-            return ValidationErrors.For("name", "A name is required.");
+            return ValidationErrors.On("name", "A name is required.");
         if (TextLength(name) > MaxNameLength)
-            return ValidationErrors.For("name", $"A name can be at most {MaxNameLength} characters.");
+            return ValidationErrors.On("name", $"A name can be at most {MaxNameLength} characters.");
         return ValidationErrors.None;
     }
 
@@ -125,7 +125,7 @@ public static class HabitRules
     private static IReadOnlyDictionary<string, string[]> ValidateToggle(ToggleSettings toggle) =>
         ToggleMarks.Contains(toggle.Mark)
             ? ValidationErrors.None
-            : ValidationErrors.For("settings.mark", "The mark must be ✓ or ✗.");
+            : ValidationErrors.On("settings.mark", "The mark must be ✓ or ✗.");
 
     private static IReadOnlyDictionary<string, string[]> ValidateNumber(NumberSettings number)
     {

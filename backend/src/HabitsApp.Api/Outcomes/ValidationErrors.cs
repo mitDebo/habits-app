@@ -7,6 +7,6 @@ public static class ValidationErrors
     public static IReadOnlyDictionary<string, string[]> None { get; } = new Dictionary<string, string[]>();
 
     // A single error on one field.
-    public static IReadOnlyDictionary<string, string[]> For(string field, string message) =>
+    public static IReadOnlyDictionary<string, string[]> On(string field, string message) =>
         new Dictionary<string, string[]> { [field] = [message] };
 }
