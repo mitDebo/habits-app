@@ -31,7 +31,7 @@ public static class HabitRules
     ];
 
     // How a number is recorded; the first is the default.
-    public static IReadOnlyList<string> NumberShows { get; } =
+    public static IReadOnlyList<string> NumberDisplayTypes { get; } =
     [
         "entry",
         "dial",
@@ -39,7 +39,7 @@ public static class HabitRules
     ];
 
     // How a choice is recorded; the first is the default.
-    public static IReadOnlyList<string> ChoiceShows { get; } =
+    public static IReadOnlyList<string> ChoiceDisplayTypes { get; } =
     [
         "buttons",
         "dropdown",
@@ -146,9 +146,9 @@ public static class HabitRules
         CheckLabel(errors, "settings.minLabel", number.MinLabel, bothEnds);
         CheckLabel(errors, "settings.maxLabel", number.MaxLabel, bothEnds);
 
-        if (!NumberShows.Contains(number.Show))
+        if (!NumberDisplayTypes.Contains(number.DisplayType))
             errors["settings.show"] = ["Show must be entry, dial or slider."];
-        else if (number.Show == "slider" && !bothEnds)
+        else if (number.DisplayType == "slider" && !bothEnds)
             errors["settings.show"] = ["A slider needs both a min and a max."];
 
         return errors;
@@ -174,7 +174,7 @@ public static class HabitRules
                 errors[$"settings.options[{i}].name"] = [$"An option name can be at most {MaxOptionNameLength} characters."];
         }
 
-        if (!ChoiceShows.Contains(choice.Show))
+        if (!ChoiceDisplayTypes.Contains(choice.DisplayType))
             errors["settings.show"] = ["Show must be buttons, dropdown or wheel."];
 
         return errors;
