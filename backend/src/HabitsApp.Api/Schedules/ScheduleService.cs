@@ -9,11 +9,11 @@ namespace HabitsApp.Api.Schedules;
 // The rules for a user's schedules: how they stand today, and edit-mode Save.
 public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
 {
-    // One schedule in an edit-mode Save. No id: a new schedule. Id + version: an edit (full new state),
+    // One schedule in an edit-mode Save. No id: a new schedule. Id + revision: an edit (full new state),
     // or a delete when Deleted is true. Start is the first day of the current cycle after the save.
     public sealed record Change(
         Guid? Id,
-        int? Version,
+        int? Revision,
         string? Name,
         DateOnly? Start,
         int? CycleLength,
@@ -23,7 +23,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
     // A schedule as it stands today.
     public sealed record CurrentSchedule(
         Guid Id,
-        int Version,
+        int Revision,
         string Name,
         int CycleLength,
         Cycle CurrentCycle,
@@ -95,7 +95,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
             return Outcome<List<CurrentSchedule>>.Invalid(save.Errors);
 
         // One SaveChanges is one transaction. A save that raced another one fails here instead of
-        // overwriting it: a version that changed underneath (EF's concurrency token), or two new
+        // overwriting it: a revision that changed underneath (EF's concurrency token), or two new
         // schedules taking the same position (the unique index). Either way: 409, nothing written.
         try
         {
@@ -144,7 +144,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         // A change named a schedule that isn't the user's (or doesn't exist): 404.
         public bool NotFound { get; set; }
 
-        // A change was based on an out-of-date version of its schedule: 409.
+        // A change was based on an out-of-date revision of its schedule: 409.
         public bool Conflict { get; set; }
 
         // New schedules go after the highest active position, in the order sent.
@@ -172,7 +172,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         return save.Errors.Count == errorsBefore;
     }
 
-    // A new schedule: version 1, the next position, and its first version from the given start.
+    // A new schedule: revision 1, the next position, and its first version from the given start.
     private static void AddSchedule(PendingSave save, Change change, string prefix)
     {
         var name = change.Name?.Trim();
@@ -183,7 +183,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         {
             Id = Guid.CreateVersion7(),
             UserId = save.UserId,
-            Version = 1,
+            Revision = 1,
             Position = save.NextPosition(),
             CreatedAt = save.Now,
         };
@@ -244,7 +244,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
             });
         }
 
-        schedule.Version++;
+        schedule.Revision++;
     }
 
     // Which version an edit changes in place (null: a new version is added), and the version the changed
@@ -273,12 +273,12 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
             return;
 
         schedule.DeletedAt = save.Now;
-        schedule.Version++;
+        schedule.Revision++;
     }
 
     // The user's schedule an edit or delete names, if it exists and the change was based on its current
-    // version. Otherwise null, with the save marked not found (someone else's or missing), as a conflict
-    // (stale version), or with an error (no version sent).
+    // revision. Otherwise null, with the save marked not found (someone else's or missing), as a conflict
+    // (stale revision), or with an error (no revision sent; still keyed "version" until PR #41, phase 2).
     private static Schedule? ExistingSchedule(PendingSave save, Change change, string prefix)
     {
         if (!save.Schedules.TryGetValue(change.Id!.Value, out var schedule))
@@ -286,12 +286,12 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
             save.NotFound = true;
             return null;
         }
-        if (change.Version is not { } version)
+        if (change.Revision is not { } revision)
         {
             save.Errors[$"{prefix}.version"] = ["The version the change was based on is required."];
             return null;
         }
-        if (version != schedule.Version)
+        if (revision != schedule.Revision)
         {
             save.Conflict = true;
             return null;
@@ -324,11 +324,11 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         if (upcoming is not null)
         {
             var first = ScheduleCycles.CycleOn(upcoming.Setup, upcoming.EffectiveFrom);
-            return new(schedule.Id, schedule.Version, upcoming.Name, upcoming.CycleLengthDays, first, Started: false);
+            return new(schedule.Id, schedule.Revision, upcoming.Name, upcoming.CycleLengthDays, first, Started: false);
         }
 
         var resolved = ScheduleCycles.Resolve([.. versions.Select(v => v.Setup)], today);
         var current = versions.Single(v => v.EffectiveFrom == resolved.Version.EffectiveFrom);
-        return new(schedule.Id, schedule.Version, current.Name, current.CycleLengthDays, resolved.Cycle, Started: true);
+        return new(schedule.Id, schedule.Revision, current.Name, current.CycleLengthDays, resolved.Cycle, Started: true);
     }
 }

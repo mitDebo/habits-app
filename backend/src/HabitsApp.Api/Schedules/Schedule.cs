@@ -7,9 +7,10 @@ public class Schedule
     public Guid Id { get; set; }
     public Guid UserId { get; set; }
 
-    // The concurrency counter for edit-mode Save: a save must send the version it was based on,
-    // and every save that changes the schedule bumps it.
-    public int Version { get; set; }
+    // The concurrency counter for edit-mode Save: a save must send the revision it was based on,
+    // and every save that changes the schedule bumps it. (Not a ScheduleVersion: those are periods of settings.)
+    // Still "version" in the database and the API JSON until PR #41, phase 2.
+    public int Revision { get; set; }
 
     // Where the schedule sits among the user's schedules (shown as tabs). One position per active schedule.
     public short Position { get; set; }
