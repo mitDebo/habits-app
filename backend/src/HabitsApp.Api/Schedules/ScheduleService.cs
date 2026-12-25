@@ -1,4 +1,5 @@
 using HabitsApp.Api.Data;
+using HabitsApp.Api.Habits;
 using HabitsApp.Api.Outcomes;
 using HabitsApp.Api.Profiles;
 using Microsoft.EntityFrameworkCore;
@@ -11,23 +12,48 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
 {
     // One schedule in an edit-mode Save. No id: a new schedule. Id + revision: an edit (full new state),
     // or a delete when Deleted is true. Start is the first day of the current cycle after the save.
+    // Habits: the schedule's habits in order; null on an edit leaves them as they are.
     public sealed record Change(
         Guid? Id,
         int? Revision,
         string? Name,
         DateOnly? Start,
         int? CycleLength,
-        bool Deleted
+        bool Deleted,
+        IReadOnlyList<HabitChange>? Habits
     );
 
-    // A schedule as it stands today.
+    // One habit in a change: its id (root id) and removed days, as positions in the cycle after the save.
+    public sealed record HabitChange(
+        Guid? HabitId,
+        IReadOnlyList<int>? RemovedDays
+    );
+
+    // A habit as a schedule shows it: the habit's current name, kind and settings (JSON), and its removed days there.
+    public sealed record HabitInSchedule(
+        Guid HabitId,
+        string Name,
+        string Kind,
+        string Settings,
+        IReadOnlyList<int> RemovedDays
+    );
+
+    // A past cycle and the habits it had.
+    public sealed record PastCycle(
+        Cycle Cycle,
+        IReadOnlyList<HabitInSchedule> Habits
+    );
+
+    // A schedule as it stands today, with its habits and the cycle before (null when there isn't one).
     public sealed record CurrentSchedule(
         Guid Id,
         int Revision,
         string Name,
         int CycleLength,
         Cycle CurrentCycle,
-        bool Started
+        bool Started,
+        IReadOnlyList<HabitInSchedule> Habits,
+        PastCycle? PreviousCycle
     );
 
     // The user's active schedules as they stand today (in the profile's time zone), oldest first.
@@ -39,6 +65,20 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
             return Outcome<List<CurrentSchedule>>.NotFound();
 
         return await CurrentSchedules(profile, ct);
+    }
+
+    // For each of the user's habits that is in at least one active schedule, those schedules' ids, in the
+    // schedules' order. "In" means in the version the schedule shows today.
+    public async Task<Dictionary<Guid, List<Guid>>> SchedulesOfHabitsAsync(Guid userId, CancellationToken ct)
+    {
+        var profile = await db.Profiles.FindAsync([userId], ct);
+        if (profile is null)
+            return new();
+
+        return (await CurrentSchedules(profile, ct))
+            .SelectMany(s => s.Habits.Select(h => (h.HabitId, ScheduleId: s.Id)))
+            .GroupBy(pair => pair.HabitId)
+            .ToDictionary(g => g.Key, g => g.Select(pair => pair.ScheduleId).ToList());
     }
 
     // Edit-mode Save: only the schedules that changed. All or nothing; answers with the full list.
@@ -58,8 +98,18 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
             .ToDictionaryAsync(s => s.Id, ct);
         var existingVersions = (await db.ScheduleVersions.Where(v => ids.Contains(v.ScheduleId)).ToListAsync(ct))
             .ToLookup(v => v.ScheduleId);
+        // Their habit rows, removed ones included (a habit added back in the same cycle revives its row).
+        var versionIds = existingVersions.SelectMany(g => g).Select(v => v.Id).ToList();
+        var existingRows = (await db.ScheduleHabits.IgnoreQueryFilters()
+            .Where(r => versionIds.Contains(r.ScheduleVersionId)).ToListAsync(ct))
+            .ToLookup(r => r.ScheduleVersionId);
+        // Which of the habits named in the save are the user's own, current, undeleted habits.
+        var habitIds = changes.SelectMany(c => c.Habits ?? []).Select(h => h.HabitId).OfType<Guid>().Distinct().ToList();
+        var ownHabits = (await db.Habits
+            .Where(h => h.UserId == profile.UserId && h.SupersededAt == null && habitIds.Contains(h.RootId))
+            .Select(h => h.RootId).ToListAsync(ct)).ToHashSet();
         var save = new PendingSave(db, profile.UserId, now, ProfileRules.Today(now, profile.TimeZone), lastPosition,
-            existing, existingVersions);
+            existing, existingVersions, existingRows, ownHabits);
 
         // Each change is checked and staged by its own kind. Nothing is written until every change is valid.
         for (var i = 0; i < changes.Count; i++)
@@ -129,7 +179,9 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         DateOnly today,
         int lastPosition,
         IReadOnlyDictionary<Guid, Schedule> schedules,
-        ILookup<Guid, ScheduleVersion> versions)
+        ILookup<Guid, ScheduleVersion> versions,
+        ILookup<Guid, ScheduleHabit> rows,
+        IReadOnlySet<Guid> ownHabits)
     {
         public HabitsDbContext Db { get; } = db;
         public Guid UserId { get; } = userId;
@@ -139,6 +191,11 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         // The user's schedules named in the request, with their versions, loaded up front.
         public IReadOnlyDictionary<Guid, Schedule> Schedules { get; } = schedules;
         public List<ScheduleVersion> VersionsOf(Guid scheduleId) => [.. versions[scheduleId]];
+
+        // A version's habit rows, removed ones included.
+        public List<ScheduleHabit> RowsOf(Guid versionId) => [.. rows[versionId]];
+
+        public bool IsOwnHabit(Guid habitId) => ownHabits.Contains(habitId);
         public Dictionary<string, string[]> Errors { get; } = new();
 
         // A change named a schedule that isn't the user's (or doesn't exist): 404.
@@ -178,6 +235,9 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         var name = change.Name?.Trim();
         if (!ValidateState(save, change, name, prefix))
             return;
+        var habits = ReadHabits(save, change.Habits ?? [], change.CycleLength!.Value, prefix);
+        if (habits is null)
+            return;
 
         var schedule = new Schedule
         {
@@ -187,8 +247,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
             Position = save.NextPosition(),
             CreatedAt = save.Now,
         };
-        save.Db.Schedules.Add(schedule);
-        save.Db.ScheduleVersions.Add(new ScheduleVersion
+        var version = new ScheduleVersion
         {
             Id = Guid.CreateVersion7(),
             ScheduleId = schedule.Id,
@@ -196,7 +255,10 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
             EffectiveFrom = change.Start!.Value,
             CycleLengthDays = (short)change.CycleLength!.Value,
             CreatedAt = save.Now,
-        });
+        };
+        save.Db.Schedules.Add(schedule);
+        save.Db.ScheduleVersions.Add(version);
+        AddRows(save, version.Id, habits);
     }
 
     // An edit sends the schedule's full new state; Start is the current cycle's first day after the edit.
@@ -206,12 +268,18 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
     //   day for a plain edit, or a moved start (later: the days before it stay with the old version;
     //   earlier: it takes over the previous cycle's last days).
     // A start can't move to or before the start of the version it follows.
+    // Habits sent replace the version's habits. Left out, they stay: a version changed in place keeps its rows, and a
+    // new version starts as a copy of the one it follows. Either way their removed days are re-mapped to the new
+    // start and length, so they stay on the same days of the week.
     private static void EditSchedule(PendingSave save, Change change, string prefix)
     {
         if (ExistingSchedule(save, change, prefix) is not { } schedule)
             return;
         var name = change.Name?.Trim();
         if (!ValidateState(save, change, name, prefix))
+            return;
+        var habits = change.Habits is null ? null : ReadHabits(save, change.Habits, change.CycleLength!.Value, prefix);
+        if (change.Habits is not null && habits is null)
             return;
 
         var versions = save.VersionsOf(schedule.Id);
@@ -224,28 +292,134 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
             return;
         }
 
+        var length = change.CycleLength!.Value;
         if (inPlace is not null)
         {
+            var (fromFirst, fromLength) = (inPlace.EffectiveFrom, (int)inPlace.CycleLengthDays);
             inPlace.Name = name!;
             inPlace.EffectiveFrom = start;
-            inPlace.CycleLengthDays = (short)change.CycleLength!.Value;
+            inPlace.CycleLengthDays = (short)length;
+
+            var rows = save.RowsOf(inPlace.Id);
+            if (habits is not null)
+                ReplaceRows(save, inPlace.Id, rows, habits);
+            else
+                foreach (var row in rows.Where(r => r.DeletedAt is null))
+                    row.RemovedDays = Shorts(RemovedDays.Remap(
+                        row.RemovedDays.Select(d => (int)d), fromFirst, fromLength, start, length));
         }
         else
         {
-            save.Db.ScheduleVersions.Add(new ScheduleVersion
+            var version = new ScheduleVersion
             {
                 Id = Guid.CreateVersion7(),
                 ScheduleId = schedule.Id,
                 ParentId = previous!.Id,
                 Name = name!,
                 EffectiveFrom = start,
-                CycleLengthDays = (short)change.CycleLength!.Value,
+                CycleLengthDays = (short)length,
                 CreatedAt = save.Now,
-            });
+            };
+            save.Db.ScheduleVersions.Add(version);
+            var copied = save.RowsOf(previous.Id)
+                .Where(r => r.DeletedAt is null)
+                .OrderBy(r => r.Position)
+                .Select(r => (HabitId: r.RootHabitId, RemovedDays: Shorts(RemovedDays.Remap(
+                    r.RemovedDays.Select(d => (int)d), previous.EffectiveFrom, previous.CycleLengthDays, start, length))))
+                .ToList();
+            AddRows(save, version.Id, habits ?? copied);
         }
 
         schedule.Revision++;
     }
+
+    // The habits sent with a schedule, checked against its cycle length: each must be the user's own (else the save
+    // is not found), sent once (else an error on the repeat), with removed days inside the cycle. Null when anything
+    // is wrong (recorded on the save); otherwise the habits in order, with their removed days sorted.
+    private static List<(Guid HabitId, short[] RemovedDays)>? ReadHabits(
+        PendingSave save, IReadOnlyList<HabitChange> habits, int cycleLength, string prefix)
+    {
+        var errorsBefore = save.Errors.Count;
+        var notFound = false;
+        var read = new List<(Guid, short[])>();
+        var seen = new HashSet<Guid>();
+        for (var j = 0; j < habits.Count; j++)
+        {
+            var field = $"{prefix}.habits[{j}]";
+            if (habits[j].HabitId is not { } habitId)
+            {
+                save.Errors[$"{field}.habitId"] = ["A habit is required."];
+                continue;
+            }
+            if (!seen.Add(habitId))
+            {
+                save.Errors[$"{field}.habitId"] = ["This habit is already in the schedule."];
+                continue;
+            }
+            if (!save.IsOwnHabit(habitId))
+            {
+                notFound = true;
+                continue;
+            }
+
+            var days = habits[j].RemovedDays ?? [];
+            var dayErrors = ScheduleRules.ValidateRemovedDays(days, cycleLength);
+            if (dayErrors.Count > 0)
+            {
+                save.AddErrors(field, dayErrors);
+                continue;
+            }
+            read.Add((habitId, Shorts(RemovedDays.Normalize(days))));
+        }
+
+        save.NotFound |= notFound;
+        return notFound || save.Errors.Count > errorsBefore ? null : read;
+    }
+
+    // New rows for a version's habits, in order.
+    private static void AddRows(PendingSave save, Guid versionId, List<(Guid HabitId, short[] RemovedDays)> habits)
+    {
+        for (var i = 0; i < habits.Count; i++)
+            save.Db.ScheduleHabits.Add(NewRow(save, versionId, habits[i].HabitId, i, habits[i].RemovedDays));
+    }
+
+    // A version changed in place gets exactly the habits sent, in order: existing rows are updated (a removed one is
+    // revived), new habits get rows, and rows for habits no longer sent are removed (soft).
+    private static void ReplaceRows(
+        PendingSave save, Guid versionId, List<ScheduleHabit> rows, List<(Guid HabitId, short[] RemovedDays)> habits)
+    {
+        for (var i = 0; i < habits.Count; i++)
+        {
+            var (habitId, removedDays) = habits[i];
+            if (rows.FirstOrDefault(r => r.RootHabitId == habitId) is { } row)
+            {
+                row.DeletedAt = null;
+                row.Position = i;
+                row.RemovedDays = removedDays;
+            }
+            else
+            {
+                save.Db.ScheduleHabits.Add(NewRow(save, versionId, habitId, i, removedDays));
+            }
+        }
+
+        var kept = habits.Select(h => h.HabitId).ToHashSet();
+        foreach (var row in rows.Where(r => r.DeletedAt is null && !kept.Contains(r.RootHabitId)))
+            row.DeletedAt = save.Now;
+    }
+
+    private static ScheduleHabit NewRow(PendingSave save, Guid versionId, Guid habitId, int position, short[] removedDays) =>
+        new()
+        {
+            Id = Guid.CreateVersion7(),
+            ScheduleVersionId = versionId,
+            RootHabitId = habitId,
+            Position = position,
+            RemovedDays = removedDays,
+            CreatedAt = save.Now,
+        };
+
+    private static short[] Shorts(IEnumerable<int> days) => [.. days.Select(d => (short)d)];
 
     // Which version an edit changes in place (null: a new version is added), and the version the changed
     // or new one follows (null: it's the first version).
@@ -311,24 +485,67 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         var ids = schedules.Select(s => s.Id).ToList();
         var versions = (await db.ScheduleVersions.Where(v => ids.Contains(v.ScheduleId)).ToListAsync(ct))
             .ToLookup(v => v.ScheduleId);
+        var versionIds = versions.SelectMany(g => g).Select(v => v.Id).ToList();
+        var rows = (await db.ScheduleHabits.Where(r => versionIds.Contains(r.ScheduleVersionId)).ToListAsync(ct))
+            .ToLookup(r => r.ScheduleVersionId);
+        var rootIds = rows.SelectMany(g => g).Select(r => r.RootHabitId).Distinct().ToList();
+        var habits = await db.Habits
+            .Where(h => h.UserId == profile.UserId && h.SupersededAt == null && rootIds.Contains(h.RootId))
+            .ToDictionaryAsync(h => h.RootId, ct);
 
-        return [.. schedules.Select(s => AsOf(s, [.. versions[s.Id]], today))];
+        // A version's habits, in order (deleted habits are filtered out by the model and so skipped).
+        List<HabitInSchedule> HabitsOf(ScheduleVersion version) =>
+        [
+            .. rows[version.Id]
+                .Where(r => habits.ContainsKey(r.RootHabitId))
+                .OrderBy(r => r.Position)
+                .Select(r => InSchedule(habits[r.RootHabitId], r))
+        ];
+
+        return [.. schedules.Select(s => AsOf(s, [.. versions[s.Id]], today, HabitsOf))];
     }
+
+    private static HabitInSchedule InSchedule(Habit habit, ScheduleHabit row) =>
+        new(habit.RootId, habit.Name, habit.Kind, habit.Settings, [.. row.RemovedDays.Select(d => (int)d)]);
 
     // What a schedule shows today. Normally the version in effect and the cycle containing today. If a version
     // starts after today (a schedule that hasn't started, or a start moved past today), it shows that
     // upcoming version's first cycle instead, as not started; the days before it stay with the old version.
-    private static CurrentSchedule AsOf(Schedule schedule, List<ScheduleVersion> versions, DateOnly today)
+    // The previous cycle is the one containing the day before the shown cycle, under the version in effect then
+    // (cut short where a later version took over); none before the schedule's first start.
+    private static CurrentSchedule AsOf(
+        Schedule schedule, List<ScheduleVersion> versions, DateOnly today, Func<ScheduleVersion, List<HabitInSchedule>> habitsOf)
     {
+        ScheduleVersion shown;
+        Cycle cycle;
+        bool started;
         var upcoming = versions.Where(v => v.EffectiveFrom > today).MinBy(v => v.EffectiveFrom);
         if (upcoming is not null)
         {
-            var first = ScheduleCycles.CycleOn(upcoming.Pattern, upcoming.EffectiveFrom);
-            return new(schedule.Id, schedule.Revision, upcoming.Name, upcoming.CycleLengthDays, first, Started: false);
+            (shown, cycle, started) = (upcoming, ScheduleCycles.CycleOn(upcoming.Pattern, upcoming.EffectiveFrom), false);
+        }
+        else
+        {
+            (shown, cycle) = InEffect(versions, today);
+            started = true;
         }
 
-        var resolved = ScheduleCycles.Resolve([.. versions.Select(v => v.Pattern)], today);
-        var current = versions.Single(v => v.EffectiveFrom == resolved.Pattern.EffectiveFrom);
-        return new(schedule.Id, schedule.Revision, current.Name, current.CycleLengthDays, resolved.Cycle, Started: true);
+        PastCycle? previousCycle = null;
+        var dayBefore = cycle.First.AddDays(-1);
+        if (dayBefore >= versions.Min(v => v.EffectiveFrom))
+        {
+            var (version, previous) = InEffect(versions, dayBefore);
+            previousCycle = new PastCycle(previous, habitsOf(version));
+        }
+
+        return new(schedule.Id, schedule.Revision, shown.Name, shown.CycleLengthDays, cycle, started, habitsOf(shown),
+            previousCycle);
+    }
+
+    // The version in effect on a day, and that day's cycle under it.
+    private static (ScheduleVersion Version, Cycle Cycle) InEffect(List<ScheduleVersion> versions, DateOnly day)
+    {
+        var resolved = ScheduleCycles.Resolve([.. versions.Select(v => v.Pattern)], day);
+        return (versions.Single(v => v.EffectiveFrom == resolved.Pattern.EffectiveFrom), resolved.Cycle);
     }
 }
