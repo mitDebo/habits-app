@@ -590,4 +590,189 @@ public class ScheduleHabitsTests(HabitsApiFactory factory) : ScheduleApiTest(fac
 
         Assert.Equal([5, 6], Assert.Single(renamed.Habits).RemovedDays);
     }
+
+    // ---- errors --------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task The_same_habit_twice_in_a_schedule_is_400_and_saves_nothing()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+
+        var response = await PutSchedules(client,
+            Save(NewItem("Weekly", "2026-11-16", 7, Habits(Habit(read), Habit(read, 2)))));
+
+        await AssertValidationError(response, "schedules[0].habits[1].habitId");
+        Assert.Empty(await ListSchedules(client));
+    }
+
+    [Fact]
+    public async Task A_habit_without_an_id_is_400()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+
+        var response = await PutSchedules(client,
+            Save(NewItem("Weekly", "2026-11-16", 7, """[{"removedDays":[1]}]""")));
+
+        await AssertValidationError(response, "schedules[0].habits[0].habitId");
+        Assert.Empty(await ListSchedules(client));
+    }
+
+    // 404, never 403, and the whole save is refused: the other schedule in it isn't created either.
+    [Fact]
+    public async Task Someone_elses_habit_is_404_and_nothing_in_the_save_is_kept()
+    {
+        Today(2026, 11, 18);
+        var alice = await NewUser();
+        var bob = await NewUser();
+        var alicesHabit = await CreateHabit(alice, "Alice's");
+        var bobsHabit = await CreateHabit(bob, "Bob's");
+
+        var response = await PutSchedules(bob, Save(
+            NewItem("Mine", "2026-11-16", 7, Habits(Habit(bobsHabit))),
+            NewItem("Theirs", "2026-11-16", 7, Habits(Habit(alicesHabit)))));
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Empty(await ListSchedules(bob));
+    }
+
+    [Fact]
+    public async Task A_habit_that_does_not_exist_is_404()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+
+        var response = await PutSchedules(client,
+            Save(NewItem("Weekly", "2026-11-16", 7, Habits(Habit(Guid.NewGuid())))));
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Empty(await ListSchedules(client));
+    }
+
+    // Deletes arrive in slice 7; here the habit is marked by hand.
+    [Fact]
+    public async Task A_deleted_habit_is_404()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        await using (var db = DatabaseFixture.CreateDbContext())
+            await db.Database.ExecuteSqlAsync($"UPDATE habits.habits SET deleted_at = now() WHERE root_id = {read}", Ct);
+
+        var response = await PutSchedules(client,
+            Save(NewItem("Weekly", "2026-11-16", 7, Habits(Habit(read)))));
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Empty(await ListSchedules(client));
+    }
+
+    // ---- the previous cycle --------------------------------------------------------------------
+    // For the read-only greyed days before the current cycle: its dates and the habits it had then.
+
+    // Whether the raw GET response has a "previousCycle" at all for its only schedule (left out, not null).
+    private static async Task<bool> HasPreviousCycle(HttpClient client)
+    {
+        var response = await client.GetAsync("/api/schedules", Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        return json.RootElement[0].TryGetProperty("previousCycle", out _);
+    }
+
+    [Fact]
+    public async Task A_schedule_in_its_first_cycle_has_no_previous_cycle()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        await Saved(await PutSchedules(client, NewSchedule("Weekly", "2026-11-16", 7)));
+
+        Assert.False(await HasPreviousCycle(client));
+    }
+
+    [Fact]
+    public async Task A_schedule_that_has_not_started_has_no_previous_cycle()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        await Saved(await PutSchedules(client, NewSchedule("December", "2026-11-30", 7)));
+
+        Assert.False(await HasPreviousCycle(client));
+    }
+
+    // Weekly from Mon 2 with [Read (Sunday off), Run]; today Wed 18, this cycle changed to [Run].
+    // The previous cycle, Mon 9 – Sun 15, still shows what it had.
+    [Fact]
+    public async Task The_previous_cycle_shows_its_dates_and_the_habits_it_had()
+    {
+        Today(2026, 11, 2);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var run = await CreateHabit(client, "Run");
+        await Saved(await PutSchedules(client, Save(NewItem("Weekly", "2026-11-02", 7, Habits(Habit(read, 6), Habit(run))))));
+        Today(2026, 11, 18);
+
+        var saved = Assert.Single(await Saved(await PutSchedules(client,
+            Save(EditItem(Assert.Single(await ListSchedules(client)), Habits(Habit(run)))))));
+
+        Assert.Equal([run], saved.Habits.Select(h => h.HabitId));
+        var previous = saved.PreviousCycle!;
+        Assert.Equal((new DateOnly(2026, 11, 9), new DateOnly(2026, 11, 15)), (previous.First, previous.Last));
+        Assert.Equal([read, run], previous.Habits.Select(h => h.HabitId));
+        Assert.Equal(["Read", "Run"], previous.Habits.Select(h => h.Name));
+        Assert.Equal([6], previous.Habits[0].RemovedDays);
+    }
+
+    // Changed in week 2 (Mon 9) to [Read]: on Wed 18 the previous cycle is week 2, so it shows [Read].
+    [Fact]
+    public async Task The_previous_cycle_uses_the_version_in_effect_then()
+    {
+        Today(2026, 11, 2);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var run = await CreateHabit(client, "Run");
+        await Saved(await PutSchedules(client, Save(NewItem("Weekly", "2026-11-02", 7, Habits(Habit(read), Habit(run))))));
+        Today(2026, 11, 11);
+        await Saved(await PutSchedules(client, Save(EditItem(Assert.Single(await ListSchedules(client)), Habits(Habit(read))))));
+
+        Today(2026, 11, 18);
+        var schedule = Assert.Single(await ListSchedules(client));
+
+        Assert.Equal([read], schedule.PreviousCycle!.Habits.Select(h => h.HabitId));
+        Assert.Equal([read], schedule.Habits.Select(h => h.HabitId));   // carried into this cycle unchanged
+    }
+
+    // Start moved back from Mon 16 to Sat 14: the cycle before (Mon 9 …) was cut short and ends Fri 13.
+    [Fact]
+    public async Task A_previous_cycle_that_was_cut_short_shows_its_real_dates()
+    {
+        Today(2026, 11, 2);
+        var client = await NewUser();
+        await Saved(await PutSchedules(client, NewSchedule("Weekly", "2026-11-02", 7)));
+        Today(2026, 11, 18);
+
+        var moved = Assert.Single(await Saved(await PutSchedules(client,
+            Save(Reshape(Assert.Single(await ListSchedules(client)), "2026-11-14", 7)))));
+
+        Assert.Equal((new DateOnly(2026, 11, 9), new DateOnly(2026, 11, 13)), (moved.PreviousCycle!.First, moved.PreviousCycle.Last));
+    }
+
+    // Start moved past today (Mon 16 → Thu 19): the schedule shows the upcoming version, and its previous cycle is the
+    // leftover days right before it, today included (decided Dec 25).
+    [Fact]
+    public async Task While_the_upcoming_version_is_shown_the_previous_cycle_is_the_leftover_days()
+    {
+        Today(2026, 11, 2);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        await Saved(await PutSchedules(client, Save(NewItem("Weekly", "2026-11-02", 7, Habits(Habit(read))))));
+        Today(2026, 11, 18);
+
+        var moved = Assert.Single(await Saved(await PutSchedules(client,
+            Save(Reshape(Assert.Single(await ListSchedules(client)), "2026-11-19", 7)))));
+
+        Assert.False(moved.Started);
+        Assert.Equal((new DateOnly(2026, 11, 16), new DateOnly(2026, 11, 18)), (moved.PreviousCycle!.First, moved.PreviousCycle.Last));
+        Assert.Equal([read], moved.PreviousCycle.Habits.Select(h => h.HabitId));
+    }
 }
