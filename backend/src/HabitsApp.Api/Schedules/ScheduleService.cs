@@ -38,7 +38,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         if (profile is null)
             return Outcome<List<CurrentSchedule>>.NotFound();
 
-        return await Current(profile, ct);
+        return await CurrentSchedules(profile, ct);
     }
 
     // Edit-mode Save: only the schedules that changed. All or nothing; answers with the full list.
@@ -110,7 +110,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
             return Outcome<List<CurrentSchedule>>.Conflict();
         }
 
-        return await Current(profile, ct);
+        return await CurrentSchedules(profile, ct);
     }
 
     private enum ChangeKind { New, Edit, Delete }
@@ -300,7 +300,7 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
     }
 
     // Every active schedule as it stands today, oldest first.
-    private async Task<List<CurrentSchedule>> Current(Profile profile, CancellationToken ct)
+    private async Task<List<CurrentSchedule>> CurrentSchedules(Profile profile, CancellationToken ct)
     {
         var today = ProfileRules.Today(clock.GetUtcNow(), profile.TimeZone);
 
@@ -312,13 +312,13 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         var versions = (await db.ScheduleVersions.Where(v => ids.Contains(v.ScheduleId)).ToListAsync(ct))
             .ToLookup(v => v.ScheduleId);
 
-        return [.. schedules.Select(s => View(s, [.. versions[s.Id]], today))];
+        return [.. schedules.Select(s => AsOf(s, [.. versions[s.Id]], today))];
     }
 
     // What a schedule shows today. Normally the version in effect and the cycle containing today. If a version
     // starts after today (a schedule that hasn't started, or a start moved past today), it shows that
     // upcoming version's first cycle instead, as not started; the days before it stay with the old version.
-    private static CurrentSchedule View(Schedule schedule, List<ScheduleVersion> versions, DateOnly today)
+    private static CurrentSchedule AsOf(Schedule schedule, List<ScheduleVersion> versions, DateOnly today)
     {
         var upcoming = versions.Where(v => v.EffectiveFrom > today).MinBy(v => v.EffectiveFrom);
         if (upcoming is not null)
