@@ -1,10 +1,7 @@
-using System.Text.Json.Serialization;
-
 namespace HabitsApp.Api.Habits;
 
 // A habit's settings: one record per kind (a closed family). The kind itself travels next to
 // the settings in the API ("kind": "toggle", "settings": { ... }) and has its own column.
-// DisplayType is still "show" in the JSON until the rename to "displayType" (with a data migration) in PR #41, phase 2.
 public abstract record HabitSettings;
 
 // Toggle: tapped to mark a day done. The mark is a check, or a cross ("crossed off", not "missed").
@@ -19,13 +16,13 @@ public sealed record NumberSettings(
     string? Unit = null,
     string? MinLabel = null,
     string? MaxLabel = null,
-    [property: JsonPropertyName("show")] string DisplayType = "entry"
+    string DisplayType = "entry"
 ) : HabitSettings;
 
 // Choice: one emoji per day, from the options, in the order given. DisplayType: buttons / dropdown / wheel.
 public sealed record ChoiceSettings(
     IReadOnlyList<ChoiceOption> Options,
-    [property: JsonPropertyName("show")] string DisplayType = "buttons"
+    string DisplayType = "buttons"
 ) : HabitSettings;
 
 // One choice option: exactly one emoji (what the grid shows), with an optional name.

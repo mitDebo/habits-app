@@ -147,9 +147,9 @@ public static class HabitRules
         CheckLabel(errors, "settings.maxLabel", number.MaxLabel, bothEnds);
 
         if (!NumberDisplayTypes.Contains(number.DisplayType))
-            errors["settings.show"] = ["Show must be entry, dial or slider."];
+            errors["settings.displayType"] = ["The display type must be entry, dial or slider."];
         else if (number.DisplayType == "slider" && !bothEnds)
-            errors["settings.show"] = ["A slider needs both a min and a max."];
+            errors["settings.displayType"] = ["A slider needs both a min and a max."];
 
         return errors;
     }
@@ -175,7 +175,7 @@ public static class HabitRules
         }
 
         if (!ChoiceDisplayTypes.Contains(choice.DisplayType))
-            errors["settings.show"] = ["Show must be buttons, dropdown or wheel."];
+            errors["settings.displayType"] = ["The display type must be buttons, dropdown or wheel."];
 
         return errors;
     }
