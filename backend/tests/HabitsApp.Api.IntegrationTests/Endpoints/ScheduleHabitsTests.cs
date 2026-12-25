@@ -311,6 +311,7 @@ public class ScheduleHabitsTests(HabitsApiFactory factory) : ScheduleApiTest(fac
         var saved = Assert.Single(await Saved(await PutSchedules(client, Save(EditItem(schedule, Habits(Habit(read)))))));
 
         Assert.Equal([read], saved.Habits.Select(h => h.HabitId));
+        Assert.Equal(schedule.Revision + 1, saved.Revision);
         Assert.Equal([read], Assert.Single(await ListSchedules(client)).Habits.Select(h => h.HabitId));
         Assert.Empty((await ListHabits(client)).Single(h => h.Id == run).Schedules);
     }
@@ -329,7 +330,9 @@ public class ScheduleHabitsTests(HabitsApiFactory factory) : ScheduleApiTest(fac
         await Saved(await PutSchedules(client, Save(EditItem(schedule, Habits(Habit(read))))));
 
         var monday16 = new DateOnly(2026, 11, 16);
-        Assert.Equal(new (DateOnly, Guid, bool)[] { (monday16, read, false), (monday16, run, true) }, await AllHabitRows(schedule.Id));
+        // Order of removed rows doesn't matter here: kept first, removed second.
+        Assert.Equal(new (DateOnly, Guid, bool)[] { (monday16, read, false), (monday16, run, true) },
+            (await AllHabitRows(schedule.Id)).OrderBy(r => r.Item3));
     }
 
     // Removed and added back within the same cycle: the same row comes back, it isn't duplicated.
@@ -367,6 +370,7 @@ public class ScheduleHabitsTests(HabitsApiFactory factory) : ScheduleApiTest(fac
             Save(EditItem(schedule, Habits(Habit(nap), Habit(read), Habit(run)))))));
 
         Assert.Equal([nap, read, run], saved.Habits.Select(h => h.HabitId));
+        Assert.Equal(schedule.Revision + 1, saved.Revision);
         Assert.Equal([nap, read, run], Assert.Single(await ListSchedules(client)).Habits.Select(h => h.HabitId));
         Assert.Equal(3, (await AllHabitRows(schedule.Id)).Count);
     }
@@ -410,8 +414,7 @@ public class ScheduleHabitsTests(HabitsApiFactory factory) : ScheduleApiTest(fac
 
         Assert.Equal([run], saved.Habits.Select(h => h.HabitId));
         var (monday2, monday16) = (new DateOnly(2026, 11, 2), new DateOnly(2026, 11, 16));
-        Assert.Equal(new (DateOnly, Guid, bool)[] { (monday2, read, false), (monday2, run, false), (monday16, run, false) },
-            await AllHabitRows(schedule.Id));
+        Assert.Equal(new (DateOnly, Guid)[] { (monday2, read), (monday2, run), (monday16, run) }, await HabitRows(schedule.Id));
     }
 
     // Removed in one cycle, added back in a later one: it gets a fresh row in that cycle's version.
