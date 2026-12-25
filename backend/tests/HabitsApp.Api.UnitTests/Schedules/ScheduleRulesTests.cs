@@ -65,4 +65,30 @@ public class ScheduleRulesTests
     {
         AssertInvalid(ScheduleRules.ValidateScheduleCount(6), "schedules");
     }
+
+    // ---- removed days ----
+    // Positions in the cycle, 0 = its first day. The error key is "removedDays"; the service adds the habit's place.
+
+    [Theory]
+    [InlineData(7)]                     // none
+    [InlineData(7, 0)]                  // the first day
+    [InlineData(7, 6)]                  // the last day
+    [InlineData(7, 0, 1, 2, 3, 4, 5, 6)] // every day (nothing expected at all is allowed)
+    [InlineData(1, 0)]                  // a 1-day cycle's only day
+    public void Removed_days_inside_the_cycle_are_valid(int cycleLength, params int[] days)
+    {
+        AssertValid(ScheduleRules.ValidateRemovedDays(days, cycleLength));
+    }
+
+    [Theory]
+    [InlineData(7, 7)]          // one past the last day
+    [InlineData(7, -1)]
+    [InlineData(5, 1, 5, 9)]    // several bad ones: still one error
+    public void Removed_days_outside_the_cycle_are_invalid(int cycleLength, params int[] days)
+    {
+        var errors = ScheduleRules.ValidateRemovedDays(days, cycleLength);
+
+        AssertInvalid(errors, "removedDays");
+        Assert.Single(errors["removedDays"]);
+    }
 }

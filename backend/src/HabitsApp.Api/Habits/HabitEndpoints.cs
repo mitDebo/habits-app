@@ -17,7 +17,7 @@ public static class HabitEndpoints
     );
 
     // What every habit endpoint returns. Id is the habit's lasting identity (its root id).
-    // Schedules is always empty until slice 4 puts habits into schedules.
+    // Schedules: the active schedules it's in (their ids), in the schedules' order; none for a new habit.
     public sealed record HabitResponse(
         Guid Id,
         string Kind,
@@ -43,14 +43,14 @@ public static class HabitEndpoints
         [FromServices] HabitService habits,
         CancellationToken ct) =>
         (await habits.CreateAsync(user.UserId(), new HabitService.NewHabit(body.Name, body.Kind, body.Settings), ct))
-            .ToHttp(habit => Results.Created($"/api/habits/{habit.RootId}", ToResponse(habit)));
+            .ToHttp(habit => Results.Created($"/api/habits/{habit.RootId}", ToResponse(habit, [])));
 
     // The user's current habits, oldest first.
     private static async Task<IResult> ListHabits(
         ClaimsPrincipal user,
         [FromServices] HabitService habits,
         CancellationToken ct) =>
-        Results.Ok((await habits.ListAsync(user.UserId(), ct)).Select(ToResponse).ToList());
+        Results.Ok((await habits.ListAsync(user.UserId(), ct)).Select(h => ToResponse(h.Habit, h.Schedules)).ToList());
 
     // One habit by its id (the root id). 404 when it isn't the caller's, doesn't exist or was deleted.
     private static async Task<IResult> GetHabit(
@@ -58,11 +58,11 @@ public static class HabitEndpoints
         ClaimsPrincipal user,
         [FromServices] HabitService habits,
         CancellationToken ct) =>
-        (await habits.GetAsync(user.UserId(), habitId, ct)).ToHttp(habit => Results.Ok(ToResponse(habit)));
+        (await habits.GetAsync(user.UserId(), habitId, ct)).ToHttp(h => Results.Ok(ToResponse(h.Habit, h.Schedules)));
 
-    private static HabitResponse ToResponse(Habit habit)
+    private static HabitResponse ToResponse(Habit habit, IReadOnlyList<Guid> schedules)
     {
         using var settings = JsonDocument.Parse(habit.Settings);
-        return new HabitResponse(habit.RootId, habit.Kind, habit.Name, settings.RootElement.Clone(), []);
+        return new HabitResponse(habit.RootId, habit.Kind, habit.Name, settings.RootElement.Clone(), schedules);
     }
 }

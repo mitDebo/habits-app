@@ -15,6 +15,7 @@ public class HabitsDbContext(DbContextOptions<HabitsDbContext> options) : DbCont
     public DbSet<Habit> Habits => Set<Habit>();
     public DbSet<Schedule> Schedules => Set<Schedule>();
     public DbSet<ScheduleVersion> ScheduleVersions => Set<ScheduleVersion>();
+    public DbSet<ScheduleHabit> ScheduleHabits => Set<ScheduleHabit>();
 
     // Npgsql settings shared by the app, the EF tools and the tests.
     public static void ConfigureNpgsql(NpgsqlDbContextOptionsBuilder npgsql) =>

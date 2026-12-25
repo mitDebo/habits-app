@@ -5,18 +5,25 @@ using System.Text.Json.Serialization.Metadata;
 using HabitsApp.Api.Data;
 using HabitsApp.Api.Json;
 using HabitsApp.Api.Outcomes;
+using HabitsApp.Api.Schedules;
 using Microsoft.EntityFrameworkCore;
 
 namespace HabitsApp.Api.Habits;
 
 // The rules for a user's habits: creating one, and listing the current ones.
-public sealed class HabitService(HabitsDbContext db, TimeProvider clock)
+public sealed class HabitService(HabitsDbContext db, TimeProvider clock, ScheduleService schedules)
 {
     // A habit to create. Settings stay raw JSON until the kind is known, so a bad kind is a clean error on "kind".
     public sealed record NewHabit(
         string? Name,
         string? Kind,
         JsonElement? Settings
+    );
+
+    // A habit as it stands, with the active schedules it's in (their ids, in the schedules' order).
+    public sealed record CurrentHabit(
+        Habit Habit,
+        IReadOnlyList<Guid> Schedules
     );
 
     // Settings JSON, both ways. Strict on the way in (a missing step, a null emoji or "step": "lots" is
@@ -83,20 +90,29 @@ public sealed class HabitService(HabitsDbContext db, TimeProvider clock)
         return habit;
     }
 
-    // The user's habits: current versions only (deleted ones are filtered out by the model), oldest first.
-    public Task<List<Habit>> ListAsync(Guid userId, CancellationToken ct) =>
-        db.Habits
+    // The user's habits: current versions only (deleted ones are filtered out by the model), oldest first,
+    // each with the schedules it's in.
+    public async Task<List<CurrentHabit>> ListAsync(Guid userId, CancellationToken ct)
+    {
+        var habits = await db.Habits
             .Where(h => h.UserId == userId && h.SupersededAt == null)
             .OrderBy(h => h.CreatedAt).ThenBy(h => h.Id)
             .ToListAsync(ct);
+        var schedulesOf = await schedules.SchedulesOfHabitsAsync(userId, ct);
+        return [.. habits.Select(h => new CurrentHabit(h, schedulesOf.GetValueOrDefault(h.RootId) ?? []))];
+    }
 
     // One of the user's habits by its lasting id (root id): its current version. Not found when it isn't the
     // user's, doesn't exist or was deleted, all alike, so another user's habit looks exactly like a missing one.
-    public async Task<Outcome<Habit>> GetAsync(Guid userId, Guid habitId, CancellationToken ct)
+    public async Task<Outcome<CurrentHabit>> GetAsync(Guid userId, Guid habitId, CancellationToken ct)
     {
         var habit = await db.Habits.SingleOrDefaultAsync(
             h => h.UserId == userId && h.RootId == habitId && h.SupersededAt == null, ct);
-        return habit is null ? Outcome<Habit>.NotFound() : habit;
+        if (habit is null)
+            return Outcome<CurrentHabit>.NotFound();
+
+        var schedulesOf = await schedules.SchedulesOfHabitsAsync(userId, ct);
+        return new CurrentHabit(habit, schedulesOf.GetValueOrDefault(habit.RootId) ?? []);
     }
 
     // The settings as sent, or {} when they were left out.

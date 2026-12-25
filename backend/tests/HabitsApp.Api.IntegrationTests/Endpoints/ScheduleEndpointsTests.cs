@@ -14,7 +14,7 @@ namespace HabitsApp.Api.IntegrationTests.Endpoints;
 //                    { "id", "revision", "name", "start", "cycleLength" },    ← edit
 //                    { "id", "revision", "deleted": true } ] }                ← delete
 // and answers with the full list, exactly like GET. "Today" is the profile's (America/New_York).
-public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
+public class ScheduleEndpointsTests(HabitsApiFactory factory) : ScheduleApiTest(factory)
 {
     private sealed record CycleBody(
         DateOnly First,
@@ -30,13 +30,6 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         bool Started
     );
 
-    // Noon in New York on the given day, so "today" for the profile is that day.
-    private void Today(int year, int month, int day) =>
-        Factory.Clock.Set(new DateTimeOffset(year, month, day, 17, 0, 0, TimeSpan.Zero));
-
-    private static Task<HttpResponseMessage> PutSchedules(HttpClient client, string json) =>
-        SendJson(client, HttpMethod.Put, "/api/schedules", json);
-
     private static async Task<List<ScheduleBody>> Saved(HttpResponseMessage response)
     {
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -49,9 +42,6 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<List<ScheduleBody>>(Ct))!;
     }
-
-    private static string NewSchedule(string name, string start, int cycleLength) =>
-        $$"""{"schedules":[{"name":"{{name}}","start":"{{start}}","cycleLength":{{cycleLength}}}]}""";
 
     // ---- GET /api/schedules ----------------------------------------------------------------
 
@@ -419,8 +409,6 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
 
     private static string DeleteItem(ScheduleBody schedule) =>
         $$"""{"id":"{{schedule.Id}}","revision":{{schedule.Revision}},"deleted":true}""";
-
-    private static string Save(params string[] items) => $$"""{"schedules":[{{string.Join(",", items)}}]}""";
 
     private async Task<(HttpClient Client, ScheduleBody A, ScheduleBody B)> TwoSchedules()
     {
