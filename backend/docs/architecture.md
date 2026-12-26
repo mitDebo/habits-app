@@ -8,7 +8,7 @@ HabitsApp.Api/
   Program.cs          wiring only: services, auth, endpoint mapping
   Auth/               signed-in user helpers (ClaimsPrincipal.UserId())
   Outcomes/           Outcome<T> and its ToHttp mapping; ValidationError (None, On)
-  Json/               unknown-field checks for request bodies (UnknownFields, UnknownFieldsFilter)
+  Json/               StrictJson (options for stored JSON); unknown-field checks (UnknownFields, UnknownFieldsFilter)
   Data/               everything EF
     HabitsDbContext.cs, HabitsDbContextFactory.cs
     Configurations/   one IEntityTypeConfiguration per entity
@@ -18,6 +18,7 @@ HabitsApp.Api/
   Habits/             Habit, HabitSettings, HabitRules, HabitService, HabitEndpoints
   Schedules/          Schedule, ScheduleVersion, ScheduleHabit, ScheduleCycles, RemovedDays, ScheduleRules,
                       ScheduleService, ScheduleEndpoints
+  Recording/          Result, ResultValue, ResultRules, ResultService, ResultEndpoints
 ```
 
 Each feature folder holds the same kinds of file:

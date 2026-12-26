@@ -3,6 +3,7 @@ using HabitsApp.Api.Data.HealthChecks;
 using HabitsApp.Api.Habits;
 using HabitsApp.Api.Json;
 using HabitsApp.Api.Profiles;
+using HabitsApp.Api.Recording;
 using HabitsApp.Api.Schedules;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
@@ -24,6 +25,7 @@ builder.Services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("database");
 builder.Services.AddScoped<ProfileService>();
 builder.Services.AddScoped<HabitService>();
 builder.Services.AddScoped<ScheduleService>();
+builder.Services.AddScoped<ResultService>();
 
 // Authentication: validate Supabase access tokens (JWTs). Authority is the Supabase
 // auth issuer; the handler fetches its public signing keys from there, so no secret is stored.
@@ -68,6 +70,7 @@ var api = app.MapGroup("").AddEndpointFilterFactory(UnknownFieldsFilter.Create);
 api.MapProfileEndpoints();
 api.MapHabitEndpoints();
 api.MapScheduleEndpoints();
+api.MapResultEndpoints();
 
 app.Run();
 
