@@ -1,5 +1,6 @@
 using HabitsApp.Api.Habits;
 using HabitsApp.Api.Profiles;
+using HabitsApp.Api.Results;
 using HabitsApp.Api.Schedules;
 using Microsoft.EntityFrameworkCore;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
@@ -16,6 +17,7 @@ public class HabitsDbContext(DbContextOptions<HabitsDbContext> options) : DbCont
     public DbSet<Schedule> Schedules => Set<Schedule>();
     public DbSet<ScheduleVersion> ScheduleVersions => Set<ScheduleVersion>();
     public DbSet<ScheduleHabit> ScheduleHabits => Set<ScheduleHabit>();
+    public DbSet<Result> Results => Set<Result>();
 
     // Npgsql settings shared by the app, the EF tools and the tests.
     public static void ConfigureNpgsql(NpgsqlDbContextOptionsBuilder npgsql) =>
