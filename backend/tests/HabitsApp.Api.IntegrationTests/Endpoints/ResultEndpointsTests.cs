@@ -250,4 +250,179 @@ public class ResultEndpointsTests(HabitsApiFactory factory) : ScheduleApiTest(fa
 
         AssertJson("""{"number":-1.5}""", result.Value);
     }
+
+    // ---- which days are recordable -------------------------------------------------------------
+    // Not in the future (profile's time zone), and in the shown current cycle of an active schedule holding the habit,
+    // not a removed day there. Otherwise 400 on "date", nothing saved: finished cycles are closed.
+
+    private static DateOnly Nov(int day) => new(2026, 11, day);
+
+    private static async Task AssertNotRecordable(HttpClient client, Guid habit, DateOnly date)
+    {
+        var response = await PutResult(client, habit, date, """{"toggled":true}""");
+        await AssertValidationError(response, "date");
+        Assert.Empty(await GetResults(client, "2026-11-01", "2026-11-30"));
+    }
+
+    // Weekly from Mon 16, today Wed 18: the cycle's first day up to today.
+    [Theory]
+    [InlineData(16)]
+    [InlineData(17)]
+    [InlineData(18)]
+    public async Task Days_of_the_current_cycle_up_to_today_are_recordable(int day)
+    {
+        Guid read = default;
+        var client = await UserWithWeeklySchedule(async c => [read = await CreateHabit(c, "Read")]);
+
+        var result = await Recorded(await PutResult(client, read, Nov(day), """{"toggled":true}"""));
+
+        Assert.Equal(Nov(day), result.Date);
+    }
+
+    [Fact]
+    public async Task A_day_after_today_is_400()
+    {
+        Guid read = default;
+        var client = await UserWithWeeklySchedule(async c => [read = await CreateHabit(c, "Read")]);
+
+        await AssertNotRecordable(client, read, Nov(19));
+    }
+
+    // 03:00 UTC on Thu 19 is still 22:00 Wed 18 in New York: Thu 19 is tomorrow for this user.
+    [Fact]
+    public async Task Today_is_the_profiles_today()
+    {
+        Guid read = default;
+        var client = await UserWithWeeklySchedule(async c => [read = await CreateHabit(c, "Read")]);
+        Factory.Clock.Set(new DateTimeOffset(2026, 11, 19, 3, 0, 0, TimeSpan.Zero));
+
+        await AssertNotRecordable(client, read, Nov(19));
+    }
+
+    // Weekly from Mon 9: the previous cycle (Mon 9 – Sun 15) is finished, so it's closed.
+    [Fact]
+    public async Task A_day_of_the_previous_cycle_is_400()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        Assert.Equal(HttpStatusCode.OK, (await PutSchedules(client, Save(ScheduleWith("Weekly", "2026-11-09", 7, read)))).StatusCode);
+
+        await AssertNotRecordable(client, read, Nov(15));
+    }
+
+    // Tuesday (position 1) is removed for this habit: nothing is expected that day.
+    [Fact]
+    public async Task A_removed_day_is_400()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        Assert.Equal(HttpStatusCode.OK, (await PutSchedules(client, Save(
+            $$"""{"name":"Weekly","start":"2026-11-16","cycleLength":7,"habits":[{"habitId":"{{read}}","removedDays":[1]}]}"""))).StatusCode);
+
+        await AssertNotRecordable(client, read, Nov(17));
+        await Recorded(await PutResult(client, read, Nov(16), """{"toggled":true}"""));
+    }
+
+    [Fact]
+    public async Task A_habit_in_no_schedule_is_400()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+
+        await AssertNotRecordable(client, read, Nov(18));
+    }
+
+    [Fact]
+    public async Task A_habit_only_in_a_deleted_schedule_is_400()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var saved = await PutSchedules(client, Save(ScheduleWith("Weekly", "2026-11-16", 7, read)));
+        var schedule = JsonDocument.Parse(await saved.Content.ReadAsStringAsync(Ct)).RootElement[0];
+        Assert.Equal(HttpStatusCode.OK, (await PutSchedules(client, Save(
+            $$"""{"id":"{{schedule.GetProperty("id").GetGuid()}}","revision":{{schedule.GetProperty("revision").GetInt32()}},"deleted":true}"""))).StatusCode);
+
+        await AssertNotRecordable(client, read, Nov(18));
+    }
+
+    // One schedule allowing the day is enough. Mon 16 is in "Weekly"'s current cycle (Mon 16 – Sun 22) but only in
+    // "Three days"'s previous one (Sat 14 – Mon 16; its current is Tue 17 – Thu 19). Sun 15 is open in neither.
+    [Fact]
+    public async Task A_day_open_in_any_of_the_habits_schedules_is_recordable()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        Assert.Equal(HttpStatusCode.OK, (await PutSchedules(client, Save(
+            ScheduleWith("Weekly", "2026-11-09", 7, read),
+            ScheduleWith("Three days", "2026-11-14", 3, read)))).StatusCode);
+
+        await Recorded(await PutResult(client, read, Nov(16), """{"toggled":true}"""));
+        var closed = await PutResult(client, read, Nov(15), """{"toggled":true}""");
+        await AssertValidationError(closed, "date");
+    }
+
+    // Start moved past today (Mon 16 → Thu 19): the leftover days Mon 16 – Wed 18 are closed, today included
+    // (decided Dec 25), and Thu 19 is still in the future.
+    [Fact]
+    public async Task While_the_upcoming_version_is_shown_the_leftover_days_are_closed()
+    {
+        Today(2026, 11, 2);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var saved = await PutSchedules(client, Save(ScheduleWith("Weekly", "2026-11-02", 7, read)));
+        var schedule = JsonDocument.Parse(await saved.Content.ReadAsStringAsync(Ct)).RootElement[0];
+        Today(2026, 11, 18);
+        Assert.Equal(HttpStatusCode.OK, (await PutSchedules(client, Save(
+            $$"""{"id":"{{schedule.GetProperty("id").GetGuid()}}","revision":{{schedule.GetProperty("revision").GetInt32()}},"name":"Weekly","start":"2026-11-19","cycleLength":7}"""))).StatusCode);
+
+        await AssertNotRecordable(client, read, Nov(18));
+    }
+
+    // Removed from its only schedule this cycle: its days close (its results stay; see "carried over").
+    [Fact]
+    public async Task A_habit_removed_from_its_schedule_is_400()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var saved = await PutSchedules(client, Save(ScheduleWith("Weekly", "2026-11-16", 7, read)));
+        var schedule = JsonDocument.Parse(await saved.Content.ReadAsStringAsync(Ct)).RootElement[0];
+        Assert.Equal(HttpStatusCode.OK, (await PutSchedules(client, Save(
+            $$"""{"id":"{{schedule.GetProperty("id").GetGuid()}}","revision":{{schedule.GetProperty("revision").GetInt32()}},"name":"Weekly","start":"2026-11-16","cycleLength":7,"habits":[]}"""))).StatusCode);
+
+        await AssertNotRecordable(client, read, Nov(18));
+    }
+
+    // ---- habits that aren't yours ---------------------------------------------------------------
+    // 404, never 403: another user's habit, a deleted one and a missing one all look the same.
+
+    [Theory]
+    [InlineData("someone else's")]
+    [InlineData("deleted")]
+    [InlineData("missing")]
+    public async Task A_habit_that_isnt_yours_is_404(string which)
+    {
+        Guid mine = default;
+        var client = await UserWithWeeklySchedule(async c => [mine = await CreateHabit(c, "Read")]);
+        var habit = which switch
+        {
+            "someone else's" => await CreateHabit(await NewUser(), "Theirs"),
+            "deleted" => mine,
+            _ => Guid.NewGuid(),
+        };
+        if (which == "deleted")
+        {
+            await using var db = DatabaseFixture.CreateDbContext();
+            await db.Database.ExecuteSqlAsync($"UPDATE habits.habits SET deleted_at = now() WHERE root_id = {mine}", Ct);
+        }
+
+        var response = await PutResult(client, habit, Wed18, """{"toggled":true}""");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
 }
