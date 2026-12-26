@@ -22,6 +22,19 @@ public abstract class ApiTest(HabitsApiFactory factory) : IClassFixture<HabitsAp
         return client;
     }
 
+    // A habit for the signed-in user (a toggle unless told otherwise; settings as JSON); returns its id.
+    protected static async Task<Guid> CreateHabit(HttpClient client, string name, string kind = "toggle", string? settings = null)
+    {
+        var json = settings is null
+            ? $$"""{"name":"{{name}}","kind":"{{kind}}"}"""
+            : $$"""{"name":"{{name}}","kind":"{{kind}}","settings":{{settings}}}""";
+        var response = await SendJson(client, HttpMethod.Post, "/api/habits", json);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<CreatedHabit>(Ct))!.Id;
+    }
+
+    private sealed record CreatedHabit(Guid Id);
+
     // A signed-in user whose first visit hasn't happened yet, so there's no profile.
     protected HttpClient UserWithoutProfile() => Factory.CreateClientFor(Guid.NewGuid());
 

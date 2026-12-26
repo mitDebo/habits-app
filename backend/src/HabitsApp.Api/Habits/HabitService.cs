@@ -1,7 +1,5 @@
 using System.Diagnostics;
 using System.Text.Json;
-using System.Text.Json.Serialization;
-using System.Text.Json.Serialization.Metadata;
 using HabitsApp.Api.Data;
 using HabitsApp.Api.Json;
 using HabitsApp.Api.Outcomes;
@@ -26,17 +24,6 @@ public sealed class HabitService(HabitsDbContext db, TimeProvider clock, Schedul
         IReadOnlyList<Guid> Schedules
     );
 
-    // Settings JSON, both ways. Strict on the way in (a missing step, a null emoji or "step": "lots" is
-    // an error, not a silent default); unset optional fields are left out on the way out.
-    private static readonly JsonSerializerOptions SettingsJson = new(JsonSerializerDefaults.Web)
-    {
-        TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
-        NumberHandling = JsonNumberHandling.Strict,
-        RespectNullableAnnotations = true,
-        RespectRequiredConstructorParameters = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
-
     private static readonly JsonElement EmptyObject = JsonDocument.Parse("{}").RootElement;
 
     // Create a habit: its first version, which is its own root. Not found when there's no profile yet.
@@ -53,7 +40,7 @@ public sealed class HabitService(HabitsDbContext db, TimeProvider clock, Schedul
         {
             errors["kind"] = [$"The kind must be one of: {string.Join(", ", HabitRules.Kinds)}."];
         }
-        else if (UnknownFields.Find(SettingsSource(input.Settings), SettingsType(input.Kind), SettingsJson)
+        else if (UnknownFields.Find(SettingsSource(input.Settings), HabitSettings.TypeFor(input.Kind), StrictJson.Options)
                  is { Count: > 0 } unknown)
         {
             foreach (var path in unknown)
@@ -81,7 +68,7 @@ public sealed class HabitService(HabitsDbContext db, TimeProvider clock, Schedul
             RootId = id,
             Kind = input.Kind!,
             Name = name!,
-            Settings = JsonSerializer.Serialize(settings!, settings!.GetType(), SettingsJson),
+            Settings = JsonSerializer.Serialize(settings!, settings!.GetType(), StrictJson.Options),
             CreatedAt = clock.GetUtcNow(),
         };
         db.Habits.Add(habit);
@@ -125,21 +112,13 @@ public sealed class HabitService(HabitsDbContext db, TimeProvider clock, Schedul
     {
         try
         {
-            return (HabitSettings?)SettingsSource(json).Deserialize(SettingsType(kind), SettingsJson);
+            return (HabitSettings?)SettingsSource(json).Deserialize(HabitSettings.TypeFor(kind), StrictJson.Options);
         }
         catch (JsonException)
         {
             return null;
         }
     }
-
-    private static Type SettingsType(string kind) => kind switch
-    {
-        "toggle" => typeof(ToggleSettings),
-        "number" => typeof(NumberSettings),
-        "choice" => typeof(ChoiceSettings),
-        _ => throw new UnreachableException($"No settings type for the \"{kind}\" kind."),
-    };
 
     // Trims optional text and turns blank text into "not set", before validation.
     private static HabitSettings Clean(HabitSettings settings) => settings switch

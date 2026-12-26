@@ -134,6 +134,53 @@ namespace HabitsApp.Api.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("HabitsApp.Api.Recording.Result", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date")
+                        .HasColumnName("date");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<Guid>("RootHabitId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("root_habit_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("value");
+
+                    b.HasKey("Id")
+                        .HasName("pk_results");
+
+                    b.HasIndex(new[] { "UserId", "Date" }, "ix_results_user_id_date");
+
+                    b.HasIndex(new[] { "RootHabitId", "Date" }, "ux_results_root_habit_id_date_active")
+                        .IsUnique()
+                        .HasFilter("deleted_at IS NULL");
+
+                    b.ToTable("results", "habits");
+                });
+
             modelBuilder.Entity("HabitsApp.Api.Schedules.Schedule", b =>
                 {
                     b.Property<Guid>("Id")
@@ -282,6 +329,23 @@ namespace HabitsApp.Api.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_habits_profiles_user_id");
+                });
+
+            modelBuilder.Entity("HabitsApp.Api.Recording.Result", b =>
+                {
+                    b.HasOne("HabitsApp.Api.Habits.Habit", null)
+                        .WithMany()
+                        .HasForeignKey("RootHabitId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_results_habits_root_habit_id");
+
+                    b.HasOne("HabitsApp.Api.Profiles.Profile", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_results_profiles_user_id");
                 });
 
             modelBuilder.Entity("HabitsApp.Api.Schedules.Schedule", b =>
