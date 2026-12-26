@@ -425,4 +425,119 @@ public class ResultEndpointsTests(HabitsApiFactory factory) : ScheduleApiTest(fa
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
+
+    // ---- clearing a day -------------------------------------------------------------------------
+    // DELETE soft-deletes the day's result (204); recording the day again revives the row. Same day rules as recording.
+
+    private static Task<HttpResponseMessage> DeleteResult(HttpClient client, Guid habitId, DateOnly date) =>
+        client.DeleteAsync($"/api/results/{habitId}/{date:yyyy-MM-dd}", Ct);
+
+    private sealed record StoredResult(
+        string Value,
+        bool Cleared
+    );
+
+    // Every row for the habit and day, cleared ones included, read straight from the table.
+    private static async Task<List<StoredResult>> StoredResults(Guid habitId, DateOnly date)
+    {
+        await using var db = DatabaseFixture.CreateDbContext();
+        return await db.Database.SqlQuery<StoredResult>($"""
+            SELECT value::text AS "Value", deleted_at IS NOT NULL AS "Cleared" FROM habits.results
+            WHERE root_habit_id = {habitId} AND date = {date}
+            """).ToListAsync(Ct);
+    }
+
+    [Fact]
+    public async Task Clearing_a_day_removes_its_result()
+    {
+        Guid read = default;
+        var client = await UserWithWeeklySchedule(async c => [read = await CreateHabit(c, "Read")]);
+        await Recorded(await PutResult(client, read, Wed18, """{"toggled":true}"""));
+
+        var response = await DeleteResult(client, read, Wed18);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Empty(await GetResults(client, "2026-11-16", "2026-11-22"));
+    }
+
+    // Soft: the row stays, marked cleared.
+    [Fact]
+    public async Task Clearing_a_day_keeps_its_row()
+    {
+        Guid read = default;
+        var client = await UserWithWeeklySchedule(async c => [read = await CreateHabit(c, "Read")]);
+        await Recorded(await PutResult(client, read, Wed18, """{"toggled":true}"""));
+
+        await DeleteResult(client, read, Wed18);
+
+        Assert.True(Assert.Single(await StoredResults(read, Wed18)).Cleared);
+    }
+
+    [Fact]
+    public async Task Recording_a_cleared_day_again_revives_its_row()
+    {
+        Guid pages = default;
+        var client = await UserWithWeeklySchedule(async c => [pages = await CreateHabit(c, "Pages", "number", Pages)]);
+        await Recorded(await PutResult(client, pages, Wed18, """{"number":7.5}"""));
+        await DeleteResult(client, pages, Wed18);
+
+        var result = await Recorded(await PutResult(client, pages, Wed18, """{"number":3}"""));
+
+        AssertJson("""{"number":3}""", result.Value);
+        var row = Assert.Single(await StoredResults(pages, Wed18));
+        Assert.False(row.Cleared);
+        AssertJson("""{"number":3}""", JsonDocument.Parse(row.Value).RootElement);
+    }
+
+    [Fact]
+    public async Task Clearing_an_empty_day_is_204_and_changes_nothing()
+    {
+        Guid read = default;
+        var client = await UserWithWeeklySchedule(async c => [read = await CreateHabit(c, "Read")]);
+
+        var response = await DeleteResult(client, read, Wed18);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Empty(await StoredResults(read, Wed18));
+    }
+
+    // Recorded on Wed 18 while its cycle was open; on Mon 23 that cycle is finished, so the day can't be cleared.
+    [Fact]
+    public async Task Clearing_a_day_of_a_finished_cycle_is_400_and_keeps_its_result()
+    {
+        Guid read = default;
+        var client = await UserWithWeeklySchedule(async c => [read = await CreateHabit(c, "Read")]);
+        await Recorded(await PutResult(client, read, Wed18, """{"toggled":true}"""));
+        Today(2026, 11, 23);
+
+        var response = await DeleteResult(client, read, Wed18);
+
+        await AssertValidationError(response, "date");
+        Assert.Single(await GetResults(client, "2026-11-16", "2026-11-22"));
+    }
+
+    [Fact]
+    public async Task Clearing_someone_elses_habit_is_404()
+    {
+        Guid theirs = default;
+        var owner = await UserWithWeeklySchedule(async c => [theirs = await CreateHabit(c, "Theirs")]);
+        await Recorded(await PutResult(owner, theirs, Wed18, """{"toggled":true}"""));
+        var other = await NewUser();
+
+        var response = await DeleteResult(other, theirs, Wed18);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Single(await GetResults(owner, "2026-11-16", "2026-11-22"));
+    }
+
+    [Fact]
+    public async Task Delete_without_a_token_is_401()
+    {
+        Guid read = default;
+        await UserWithWeeklySchedule(async c => [read = await CreateHabit(c, "Read")]);
+
+        var response = await DeleteResult(Factory.CreateClient(), read, Wed18);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
 }
