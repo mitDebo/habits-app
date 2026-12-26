@@ -3,7 +3,7 @@ using System.Globalization;
 using HabitsApp.Api.Habits;
 using HabitsApp.Api.Outcomes;
 
-namespace HabitsApp.Api.Results;
+namespace HabitsApp.Api.Recording;
 
 // What a recorded value may hold, checked against the habit's current settings. The value has already been read
 // for the habit's kind. Errors are keyed by the value's field: "toggled", "number" or "emoji".

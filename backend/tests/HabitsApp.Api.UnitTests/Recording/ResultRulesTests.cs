@@ -1,7 +1,7 @@
 using HabitsApp.Api.Habits;
-using HabitsApp.Api.Results;
+using HabitsApp.Api.Recording;
 
-namespace HabitsApp.Api.UnitTests.Results;
+namespace HabitsApp.Api.UnitTests.Recording;
 
 // A recorded value, checked against the habit's current settings. Values arrive already read for the habit's kind
 // (shape, types and unknown fields are the service's job); these are the rules on what they hold.

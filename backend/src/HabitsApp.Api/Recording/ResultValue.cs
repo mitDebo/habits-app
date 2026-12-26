@@ -1,4 +1,4 @@
-namespace HabitsApp.Api.Results;
+namespace HabitsApp.Api.Recording;
 
 // A recorded value: one record per habit kind (a closed family, like HabitSettings). The habit's kind decides which
 // one a request is read as; stored as JSON in results.value, exactly as the API sends it.

@@ -1,6 +1,6 @@
 using HabitsApp.Api.Habits;
 using HabitsApp.Api.Profiles;
-using HabitsApp.Api.Results;
+using HabitsApp.Api.Recording;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 

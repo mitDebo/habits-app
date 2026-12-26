@@ -1,4 +1,4 @@
-namespace HabitsApp.Api.Results;
+namespace HabitsApp.Api.Recording;
 
 // What was recorded for a habit on a day: a row in habits.results. It belongs to the habit (its root id), not to a
 // schedule, so it shows on every schedule holding the habit. One per habit and day; clearing is soft, and recording
