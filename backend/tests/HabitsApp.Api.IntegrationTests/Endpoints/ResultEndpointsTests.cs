@@ -540,4 +540,111 @@ public class ResultEndpointsTests(HabitsApiFactory factory) : ScheduleApiTest(fa
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
+
+    // ---- GET: the range, whose results, and what's carried over ---------------------------------
+    // from and to are both included; at most 400 days in all.
+
+    [Theory]
+    [InlineData("?to=2026-11-22", "from")]                       // from missing
+    [InlineData("?from=2026-11-16", "to")]                       // to missing
+    [InlineData("?from=2026-11-22&to=2026-11-16", "to")]         // to before from
+    [InlineData("?from=2026-01-01&to=2027-02-05", "to")]         // 401 days
+    public async Task A_bad_range_is_400_naming_the_field(string query, string field)
+    {
+        var client = await NewUser();
+
+        var response = await client.GetAsync($"/api/results{query}", Ct);
+
+        await AssertValidationError(response, field);
+    }
+
+    [Fact]
+    public async Task A_range_of_400_days_is_fine()
+    {
+        var client = await NewUser();
+
+        Assert.Empty(await GetResults(client, "2026-01-01", "2027-02-04"));
+    }
+
+    // A date that isn't a date never reaches our rules: the framework refuses it (a plain 400).
+    [Fact]
+    public async Task A_date_that_isnt_a_date_is_400()
+    {
+        var client = await NewUser();
+
+        var response = await client.GetAsync("/api/results?from=2026-13-01&to=2026-11-22", Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Only_results_inside_the_range_come_back()
+    {
+        Guid read = default;
+        var client = await UserWithWeeklySchedule(async c => [read = await CreateHabit(c, "Read")]);
+        await Recorded(await PutResult(client, read, Nov(16), """{"toggled":true}"""));
+        await Recorded(await PutResult(client, read, Nov(17), """{"toggled":true}"""));
+        await Recorded(await PutResult(client, read, Nov(18), """{"toggled":true}"""));
+
+        var results = await GetResults(client, "2026-11-17", "2026-11-18");
+
+        Assert.Equal(new[] { Nov(17), Nov(18) }, results.Select(r => r.Date).Order());
+    }
+
+    [Fact]
+    public async Task Other_users_results_never_appear()
+    {
+        Guid alices = default, bobs = default;
+        var alice = await UserWithWeeklySchedule(async c => [alices = await CreateHabit(c, "Alice's")]);
+        var bob = await UserWithWeeklySchedule(async c => [bobs = await CreateHabit(c, "Bob's")]);
+        await Recorded(await PutResult(alice, alices, Wed18, """{"toggled":true}"""));
+        await Recorded(await PutResult(bob, bobs, Wed18, """{"toggled":true}"""));
+
+        Assert.Equal([alices], (await GetResults(alice, "2026-11-16", "2026-11-22")).Select(r => r.HabitId));
+        Assert.Equal([bobs], (await GetResults(bob, "2026-11-16", "2026-11-22")).Select(r => r.HabitId));
+    }
+
+    [Fact]
+    public async Task A_user_without_a_profile_has_no_results()
+    {
+        var client = UserWithoutProfile();
+
+        Assert.Empty(await GetResults(client, "2026-11-16", "2026-11-22"));
+    }
+
+    // Results belong to the habit, so removing it from its schedule hides nothing from GET, and adding it back
+    // finds them all still there.
+    [Fact]
+    public async Task A_habits_results_survive_removing_it_from_a_schedule_and_adding_it_back()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        var saved = await PutSchedules(client, Save(ScheduleWith("Weekly", "2026-11-16", 7, read)));
+        var id = JsonDocument.Parse(await saved.Content.ReadAsStringAsync(Ct)).RootElement[0].GetProperty("id").GetGuid();
+        await Recorded(await PutResult(client, read, Nov(16), """{"toggled":true}"""));
+        await Recorded(await PutResult(client, read, Nov(17), """{"toggled":true}"""));
+
+        Assert.Equal(HttpStatusCode.OK, (await PutSchedules(client, Save(
+            $$"""{"id":"{{id}}","revision":1,"name":"Weekly","start":"2026-11-16","cycleLength":7,"habits":[]}"""))).StatusCode);
+        Assert.Equal(2, (await GetResults(client, "2026-11-16", "2026-11-22")).Count);
+
+        Assert.Equal(HttpStatusCode.OK, (await PutSchedules(client, Save(
+            $$"""{"id":"{{id}}","revision":2,"name":"Weekly","start":"2026-11-16","cycleLength":7,"habits":[{"habitId":"{{read}}"}]}"""))).StatusCode);
+        Assert.Equal(new[] { Nov(16), Nov(17) }, (await GetResults(client, "2026-11-16", "2026-11-22")).Select(r => r.Date).Order());
+    }
+
+    // Recorded while its cycle was open; once the cycle is over, the result still comes back (for the greyed,
+    // read-only days of the previous cycle), but recording over it is refused.
+    [Fact]
+    public async Task The_previous_cycles_results_come_back_but_are_closed()
+    {
+        Guid read = default;
+        var client = await UserWithWeeklySchedule(async c => [read = await CreateHabit(c, "Read")]);
+        await Recorded(await PutResult(client, read, Wed18, """{"toggled":true}"""));
+        Today(2026, 11, 23);
+
+        Assert.Single(await GetResults(client, "2026-11-16", "2026-11-22"));
+        await AssertValidationError(await PutResult(client, read, Wed18, """{"toggled":true}"""), "date");
+    }
 }
