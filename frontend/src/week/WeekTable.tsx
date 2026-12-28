@@ -1,9 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowUp, Plus, Settings } from 'lucide-react'
-import type { WeekStart } from '@/profile/api'
+import type { Profile, WeekStart } from '@/profile/api'
 import { addDays, daysBetween, weekdayOf } from '@/dates/dates'
-import { loadPrototype, savePrototype, type MockGoal, type PrototypeData } from '@/prototype/storage'
-import { formatDate, formatShortDate, savedDateFormat, savedShortDateFormat } from '@/settings/dateFormat'
+import { useAuth } from '@/auth/context'
+import { createHabit, listHabits, type Habit } from '@/habits/api'
+import { clearResult, listResults, recordResult, resultKey, type ResultValue } from '@/results/api'
+import { listSchedules, saveSchedules, type Schedule, type ScheduleChange, type ScheduleHabit } from '@/schedules/api'
+import { formatDate, formatShortDate } from '@/settings/dateFormat'
 import { GoalDialog } from '@/week/GoalDialog'
 import type { NewGoal } from '@/week/goalKinds'
 import { DayCell } from '@/week/DayCell'
@@ -20,25 +23,25 @@ import { TipBanner, type Tip } from '@/week/TipBanner'
 type Range = { first: number; last: number }
 const MAX_DAYS = 366
 
-// A plan ("sheet"): its own dates, goals, ticks and removed days. Saved in this browser (see
-// prototype/storage.ts), with real dates; here the dates are counted from this week's first day.
-type Sheet = {
-  id: number
+// A schedule ("sheet") as the grid works on it. Dates are counted from this week's first day.
+// - `key`: the tab's own id here (the server's id, or "new-1" for one that isn't saved yet)
+// - `id` and `revision`: the server's, for saving (none for a new schedule)
+// - `range`: its current cycle (or its first, if it hasn't started)
+// - `goals`: its habits, in order; `removedDays`: days taken off, as "habitId|date"
+// - `previous`: the cycle before, shown greyed and read-only where it's on screen
+type Cycle = { range: Range; goals: Habit[]; removedDays: Set<string> }
+type Sheet = Cycle & {
+  key: string
+  id?: string
+  revision?: number
   name: string
-  range: Range
-  goals: MockGoal[]
-  ticked: Set<string>
-  // Recorded numbers (and chosen options' emoji), by "goalId|date".
-  values: Record<string, number | string>
-  removedDays: Set<string>
+  previous?: Cycle
 }
-const newSheet = (id: number, name: string, range: Range, goals: MockGoal[] = []): Sheet => ({
-  id,
+const newSheet = (key: string, name: string, range: Range): Sheet => ({
+  key,
   name,
   range,
-  goals,
-  ticked: new Set(),
-  values: {},
+  goals: [],
   removedDays: new Set(),
 })
 // "Schedule 1", "Schedule 2"…: the lowest number not already used by a plan's name.
@@ -142,37 +145,30 @@ const OUTSIDE_PLAN =
 const weekdayName = (iso: string) =>
   new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })
 
-// Saved data → the page's plans (dates counted from this week's first day; goals looked up by id). Nothing
-// saved, or no plans: one empty plan for this week.
-function fromStorage(data: PrototypeData | null, thisWeek: string): { library: MockGoal[]; sheets: Sheet[] } {
-  const library = data?.goals ?? []
-  const sheets = (data?.sheets ?? []).map((s) => ({
+// The server's schedules → the grid's tabs (dates counted from this week's first day; removed days turned from
+// positions in the cycle into "habitId|date").
+function toSheets(schedules: Schedule[], thisWeek: string): Sheet[] {
+  const cycle = (first: string, last: string, habits: ScheduleHabit[]): Cycle => ({
+    range: { first: daysBetween(thisWeek, first), last: daysBetween(thisWeek, last) },
+    goals: habits.map((h) => h.habit),
+    removedDays: new Set(habits.flatMap((h) => h.removedDays.map((day) => resultKey(h.habit.id, addDays(first, day))))),
+  })
+  return schedules.map((s) => ({
+    key: s.id,
     id: s.id,
+    revision: s.revision,
     name: s.name,
-    range: { first: daysBetween(thisWeek, s.start), last: daysBetween(thisWeek, s.end) },
-    goals: s.goalIds.map((id) => library.find((g) => g.id === id)).filter((g): g is MockGoal => !!g),
-    ticked: new Set(s.ticked),
-    values: s.values,
-    removedDays: new Set(s.removedDays),
+    ...cycle(s.currentCycle.first, s.currentCycle.last, s.habits),
+    previous: s.previousCycle && cycle(s.previousCycle.first, s.previousCycle.last, s.previousCycle.habits),
   }))
-  return { library, sheets: sheets.length > 0 ? sheets : [newSheet(1, 'Schedule 1', { first: 0, last: 6 })] }
 }
 
-// The page's plans → what's saved.
-function toStorage(library: MockGoal[], sheets: Sheet[], thisWeek: string): PrototypeData {
-  return {
-    goals: library,
-    sheets: sheets.map((s) => ({
-      id: s.id,
-      name: s.name,
-      start: addDays(thisWeek, s.range.first),
-      end: addDays(thisWeek, s.range.last),
-      goalIds: s.goals.map((g) => g.id),
-      ticked: [...s.ticked],
-      values: s.values,
-      removedDays: [...s.removedDays],
-    })),
-  }
+// What's recorded, shown as a day's text: a toggle's mark, a number, or a choice's emoji ('' for nothing).
+function showsFor(goal: Habit, value: ResultValue | undefined) {
+  if (!value) return ''
+  if ('number' in value) return shortNumber(value.number)
+  if ('emoji' in value) return value.emoji
+  return (goal.kind === 'toggle' && goal.mark) || '✓'
 }
 
 // The first day of the week that contains today, using your chosen first day of the week.
@@ -184,25 +180,102 @@ function startOfWeek(today: string, weekStart: WeekStart) {
 // The plan as a calendar: always 7 columns (your week, from your first day), and one block per week, each
 // with a date line and then a row per goal. Days the calendar shows that aren't in this plan (before it
 // starts, after it ends, or in another plan) get faint diagonal lines and can't be ticked.
-// Days after today are greyed out and can't be ticked. Everything is saved in this browser for now.
-export function WeekTable({ today, weekStart }: { today: string; weekStart: WeekStart }) {
+// Days after today are greyed out and can't be ticked. Everything comes from (and goes to) the server.
+// Loads your schedules, habits and results, then shows the grid.
+export function WeekTable({ profile }: { profile: Profile }) {
+  const token = useAuth().session?.access_token ?? ''
+  const thisWeek = startOfWeek(profile.today, profile.weekStart)
+  // What the server has (null while loading), and why it couldn't be loaded.
+  const [loaded, setLoaded] = useState<Loaded | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  // A new load (after a save) gives the grid a new `version`, so it starts over from what the server has.
+  const [version, setVersion] = useState(0)
+
+  // Shows what was loaded, or why it couldn't be.
+  const show = useCallback((result: GridData) => {
+    if (!result.ok) return setLoadError(result.error)
+    setLoadError(null)
+    setLoaded(result.loaded)
+    setVersion((v) => v + 1)
+  }, [])
+  const reload = useCallback(() => loadGrid(token, thisWeek).then(show), [token, thisWeek, show])
+
+  useEffect(() => {
+    let current = true
+    loadGrid(token, thisWeek).then((result) => current && show(result))
+    return () => {
+      current = false
+    }
+  }, [token, thisWeek, show])
+
+  if (loadError)
+    return (
+      <p role="alert" className="text-destructive">
+        {loadError}
+      </p>
+    )
+  if (!loaded) return <p>Loading…</p>
+  return <Grid key={version} profile={profile} token={token} saved={loaded} reload={reload} />
+}
+
+type Loaded = { sheets: Sheet[]; library: Habit[]; results: Map<string, ResultValue> }
+type GridData = { ok: true; loaded: Loaded } | { ok: false; error: string }
+
+// Loads your schedules and habits, then the results for every week row the grid can show (the rows touched by any
+// tab's current cycle).
+async function loadGrid(token: string, thisWeek: string): Promise<GridData> {
+  const [schedules, habits] = await Promise.all([listSchedules(token), listHabits(token)])
+  if (!schedules.ok) return { ok: false, error: schedules.errors.join(' ') }
+  if (!habits.ok) return { ok: false, error: habits.errors.join(' ') }
+  const sheets = toSheets(schedules.value, thisWeek)
+  const results = new Map<string, ResultValue>()
+  if (sheets.length > 0) {
+    const from = addDays(thisWeek, Math.floor(Math.min(...sheets.map((s) => s.range.first)) / 7) * 7)
+    const to = addDays(thisWeek, Math.floor(Math.max(...sheets.map((s) => s.range.last)) / 7) * 7 + 6)
+    const recorded = await listResults(token, from, to)
+    if (!recorded.ok) return { ok: false, error: recorded.errors.join(' ') }
+    for (const r of recorded.value) results.set(resultKey(r.habitId, r.date), r.value)
+  }
+  return { ok: true, loaded: { sheets, library: habits.value, results } }
+}
+
+// The grid itself, starting from what was loaded. Recording a day goes to the server straight away; edit mode is a
+// draft that's sent all at once when you save.
+function Grid({
+  profile,
+  token,
+  saved: loaded,
+  reload,
+}: {
+  profile: Profile
+  token: string
+  saved: Loaded
+  reload: () => Promise<void>
+}) {
+  const { today, weekStart, dateFormat, shortDateFormat } = profile
   // The plans (tabs along the bottom) and which one is showing. Everything below works on the showing one.
   // A day column's width: slimmer on small phones.
   const columnPx = useNarrowScreen() ? NARROW_COLUMN_PX : COLUMN_PX
 
-  // Everything starts from what's saved in this browser. A new user has no goals and one empty plan for
-  // this week.
+  // Everything starts from what the server has. A new user has no schedules: they get an unsaved "Schedule 1"
+  // for this week, in edit mode, and the first Save creates it.
   const thisWeek = startOfWeek(today, weekStart)
-  const [saved] = useState(() => fromStorage(loadPrototype(), thisWeek))
+  const firstRun = loaded.sheets.length === 0
+  const [saved] = useState(() => ({
+    ...loaded,
+    sheets: firstRun ? [newSheet('new-1', 'Schedule 1', { first: 0, last: 6 })] : loaded.sheets,
+  }))
   const [sheets, setSheets] = useState<Sheet[]>(saved.sheets)
-  const [activeId, setActiveId] = useState(saved.sheets[0].id)
-  const sheet = sheets.find((s) => s.id === activeId) ?? sheets[0]
+  const [activeId, setActiveId] = useState(saved.sheets[0].key)
+  const sheet = sheets.find((s) => s.key === activeId) ?? sheets[0]
+  // Why the last save or recording didn't work (shown over the grid).
+  const [error, setError] = useState<string | null>(null)
   // Changes one part of the showing plan, like a useState setter (a new value, or a function of the old one).
-  function sheetSetter<K extends 'goals' | 'ticked' | 'values' | 'removedDays'>(key: K) {
+  function sheetSetter<K extends 'goals' | 'removedDays'>(key: K) {
     return (next: Sheet[K] | ((current: Sheet[K]) => Sheet[K])) =>
       setSheets((all) =>
         all.map((s) =>
-          s.id !== sheet.id
+          s.key !== sheet.key
             ? s
             : { ...s, [key]: typeof next === 'function' ? (next as (current: Sheet[K]) => Sheet[K])(s[key]) : next },
         ),
@@ -222,6 +295,11 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
   // Whether a day is in the showing plan. Every other day the calendar shows (in another plan, or just
   // filling out a week) is greyed out.
   const inPlan = (offset: number) => offset >= range.first && offset <= range.last
+  // Whether a day is in the showing schedule's previous cycle (shown greyed and read-only).
+  const previous = sheet.previous
+  const inPrevious = (offset: number) => !!previous && offset >= previous.range.first && offset <= previous.range.last
+  // A schedule whose cycle starts after today hasn't started: everything is greyed, nothing can be recorded.
+  const started = dayAt(range.first) <= today
 
   // The weeks the calendar touches, each as its 7 day offsets.
   const firstWeek = Math.floor(span.first / 7)
@@ -242,7 +320,7 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
     tipDone('length', 'remove')
     setSheets((all) =>
       all.map((s) => {
-        if (s.id !== sheet.id) return s
+        if (s.key !== sheet.key) return s
         const { first, last } = s.range
         const by = step === 'plus' ? 1 : -1
         if (edge === 'start') {
@@ -257,8 +335,6 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
     )
   }
 
-  const [dateFormat] = useState(savedDateFormat)
-  const [shortDateFormat] = useState(savedShortDateFormat)
   // Short dates with a space ("19 Oct", "Oct 19") are stacked on two lines so they fit their box with
   // room to spare; the number ones ("10/19") stay on one. The date row is taller only when it needs to be.
   const shortDate = (iso: string) => formatShortDate(iso, shortDateFormat).split(' ')
@@ -281,27 +357,33 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
     document.fonts?.ready.then(measure)
   }, [weekStart])
 
-  const ticked = sheet.ticked
-  const setTicked = sheetSetter('ticked')
-  // Recorded numbers, and the number goal + day whose box is open (null when none is).
-  const values = sheet.values
-  const setValues = sheetSetter('values')
-  const [recording, setRecording] = useState<(Recording & { key: string }) | null>(null)
-  const saveValue = (key: string, value: number | string) => setValues((current) => ({ ...current, [key]: value }))
-  const clearValue = (key: string) =>
-    setValues((current) => Object.fromEntries(Object.entries(current).filter(([k]) => k !== key)))
-
-  const toggle = (key: string) =>
-    setTicked((current) => {
-      const next = new Set(current)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
+  // What's recorded, by "habitId|date" (shared by every schedule a habit is in), and the number or choice habit +
+  // day whose box is open (null when none is). Recording goes to the server straight away: the grid shows the
+  // change at once, and puts it back (with a message) if the server says no.
+  const [results, setResults] = useState(saved.results)
+  const [recording, setRecording] = useState<(Recording & { habitId: string; date: string }) | null>(null)
+  const setResult = (key: string, value: ResultValue | undefined) =>
+    setResults((current) => {
+      const next = new Map(current)
+      if (value) next.set(key, value)
+      else next.delete(key)
       return next
     })
+  const record = async (habitId: string, date: string, value: ResultValue | undefined) => {
+    const key = resultKey(habitId, date)
+    const before = results.get(key)
+    setResult(key, value)
+    const result = value ? await recordResult(token, habitId, date, value) : await clearResult(token, habitId, date)
+    if (result.ok) return setError(null)
+    setResult(key, before)
+    setError(result.errors.join(' '))
+  }
+  const toggle = (habitId: string, date: string) =>
+    record(habitId, date, results.has(resultKey(habitId, date)) ? undefined : { toggled: true })
 
   // Edit mode (the gear): shows the grips for changing the plan's dates, and the + for adding a goal. A plan
   // with no goals yet (like a new user's) opens straight into edit mode, ready to add one.
-  const [startedEditing] = useState(() => saved.sheets[0].goals.length === 0)
+  const [startedEditing] = useState(() => firstRun || saved.sheets[0].goals.length === 0)
   const [editing, setEditing] = useState(startedEditing)
   // Right after your very first goal, a short tour of edit mode, one tip at a time: changing the plan's
   // dates, taking days off, the plan tabs, then the gear to finish. Each tip moves on when you do the thing it shows (or
@@ -314,25 +396,27 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
   const setGoals = sheetSetter('goals')
   const [addingGoal, setAddingGoal] = useState(false)
 
-  // All of "your goals": every goal you've made, whichever plans it's in (or none, after being removed).
-  // A goal is the same goal in every plan it's added to; each plan keeps its own ticks for it.
-  const [library, setLibrary] = useState<MockGoal[]>(saved.library)
+  // All of "your habits": every habit you've made, whichever schedules it's in (or none).
+  // A habit is the same habit in every schedule it's added to, and shares what's recorded for it.
+  const [library, setLibrary] = useState<Habit[]>(saved.library)
 
-  // Every change is saved straight away, so a refresh (or the Goals page) sees it.
-  useEffect(() => savePrototype(toStorage(library, sheets, thisWeek)), [library, sheets, thisWeek])
   const notInThisPlan = library.filter((g) => !goals.some((inPlan) => inPlan.id === g.id))
   // Adds some of your goals to the end of this plan.
-  const addExistingGoals = (ids: number[]) =>
+  const addExistingGoals = (ids: string[]) =>
     setGoals((current) => [
       ...current,
       ...library.filter((g) => ids.includes(g.id) && !current.some((c) => c.id === g.id)),
     ])
-  // Makes a new goal, keeps it in your goals, and adds it to the end of this plan.
-  const createGoal = (newGoal: NewGoal) => {
-    const goal: MockGoal = { id: Math.max(0, ...library.map((g) => g.id)) + 1, ...newGoal }
+  // Makes a new habit on the server straight away (it stays even if you discard), keeps it in your habits, and
+  // adds it to the end of this schedule (that part is saved with the rest of edit mode).
+  const createGoal = async (newGoal: NewGoal) => {
+    const result = await createHabit(token, newGoal)
+    if (!result.ok) return setError(result.errors.join(' '))
+    setError(null)
+    const goal = result.value
     setLibrary((all) => [...all, goal])
     setGoals((current) => [...current, goal])
-    // Your first goal ever: start the tour.
+    // Your first habit ever: start the tour.
     if (library.length === 0) setTip('length')
   }
 
@@ -353,11 +437,11 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
     })
   }
 
-  // Removing: the goal and its ticks go (from every week).
-  const removeGoal = (id: number) => {
+  // Removing: the habit leaves this schedule. What's recorded for it is kept (hidden), and shows again if it's
+  // added back.
+  const removeGoal = (id: string) => {
     setGoals((current) => current.filter((g) => g.id !== id))
-    setTicked((current) => new Set([...current].filter((key) => !key.startsWith(`${id}|`))))
-    setValues((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(`${id}|`))))
+    setRemovedDays((current) => new Set([...current].filter((key) => !key.startsWith(`${id}|`))))
     setRevealed(null)
   }
 
@@ -374,13 +458,13 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
   // finger (`offsetPx`), and the goals between where it was and where it would land slide one row out of
   // its way to open a gap. When you let go, it glides into the gap ("settling"), and only then is the
   // order really changed, at which point every row snaps back to no offset, so you don't see a jump.
-  type Drag = { id: number; from: number; offsetPx: number; settling: boolean }
+  type Drag = { id: string; from: number; offsetPx: number; settling: boolean }
   const [drag, setDrag] = useState<Drag | null>(null)
   const movingGoal = drag?.id ?? null
   const SETTLE_MS = 150 // the glide into place; matches duration-150 on the rows
   // The spot the goal would land in if you let go now.
   const landingSpot = (d: Drag) => Math.min(goals.length - 1, Math.max(0, d.from + Math.round(d.offsetPx / ROW_PX)))
-  const startDrag = (id: number, from: number) => {
+  const startDrag = (id: string, from: number) => {
     setDrag({ id, from, offsetPx: 0, settling: false })
     setRevealed(null)
   }
@@ -411,28 +495,52 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
   }
 
   // Editing is a draft. Starting edit mode remembers how everything was; pressing the gear again asks to
-  // save (keep it) or discard (put it all back) — but only if something actually changed.
-  type Snapshot = { sheets: Sheet[]; library: MockGoal[]; activeId: number }
-  const beforeEditing = useRef<Snapshot | null>(
-    startedEditing ? { sheets: saved.sheets, library: saved.library, activeId: saved.sheets[0].id } : null,
-  )
+  // save (send it all to the server) or discard (put it all back), but only if something actually changed.
+  type Snapshot = { sheets: Sheet[]; activeId: string }
+  const beforeEditing = useRef<Snapshot | null>(startedEditing ? { sheets: saved.sheets, activeId: saved.sheets[0].key } : null)
   const [askingToSave, setAskingToSave] = useState(false)
-  // A plain description of everything edit mode can change, for spotting whether anything did.
-  const describe = (snap: Omit<Snapshot, 'activeId'>) =>
+  const [saving, setSaving] = useState(false)
+  // A plain description of a schedule's settings, for spotting whether anything changed.
+  const describeSheet = (s: Sheet) =>
     JSON.stringify({
-      library: snap.library.map((g) => [g.id, g.name]),
-      sheets: snap.sheets.map((s) => ({
-        id: s.id,
-        name: s.name,
-        range: s.range,
-        goals: s.goals.map((g) => g.id),
-        removed: [...s.removedDays].sort(),
-        values: Object.entries(s.values).sort(),
-        ticked: [...s.ticked].sort(),
-      })),
+      name: s.name,
+      range: s.range,
+      goals: s.goals.map((g) => g.id),
+      removed: [...s.removedDays].filter((key) => inRange(s, key)).sort(),
     })
+  // Whether a "habitId|date" key is inside the schedule's cycle (days taken off outside it don't count).
+  const inRange = (s: Sheet, key: string) => {
+    const offset = daysBetween(thisWeek, key.slice(key.indexOf('|') + 1))
+    return offset >= s.range.first && offset <= s.range.last
+  }
+  // Everything to send for a save: new schedules, changed ones, and deleted ones.
+  const changesSince = (before: Snapshot): ScheduleChange[] => {
+    const changes: ScheduleChange[] = []
+    for (const s of sheets) {
+      const was = before.sheets.find((b) => b.key === s.key)
+      if (s.id && was && describeSheet(was) === describeSheet(s)) continue
+      const start = dayAt(s.range.first)
+      const cycleLength = s.range.last - s.range.first + 1
+      const habits = s.goals.map((g) => ({
+        habitId: g.id,
+        removedDays: Array.from({ length: cycleLength }, (_, day) => day).filter((day) =>
+          s.removedDays.has(resultKey(g.id, addDays(start, day))),
+        ),
+      }))
+      changes.push(
+        s.id && s.revision !== undefined
+          ? { id: s.id, revision: s.revision, name: s.name, start, cycleLength, habits }
+          : { name: s.name, start, cycleLength, habits },
+      )
+    }
+    for (const b of before.sheets)
+      if (b.id && b.revision !== undefined && !sheets.some((s) => s.key === b.key))
+        changes.push({ id: b.id, revision: b.revision, deleted: true })
+    return changes
+  }
   const startEditing = () => {
-    beforeEditing.current = { sheets, library, activeId }
+    beforeEditing.current = { sheets, activeId }
+    setError(null)
     setEditing(true)
   }
   const stopEditing = () => {
@@ -443,20 +551,34 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
     setTip(null)
     beforeEditing.current = null
   }
-  // A plan that had no goals when editing started (like a new user's) just saves: there was nothing to lose.
+  // Sends every change at once. On success the grid reloads from the server (and leaves edit mode); otherwise it
+  // stays in edit mode with the reason shown, so nothing is lost.
+  const saveChanges = async () => {
+    const before = beforeEditing.current
+    if (!before || saving) return
+    setSaving(true)
+    const result = await saveSchedules(token, changesSince(before))
+    setSaving(false)
+    setAskingToSave(false)
+    if (!result.ok) return setError(result.errors.join(' '))
+    stopEditing()
+    await reload()
+  }
+  // First run, or a schedule that had no habits when editing started, just saves: there was nothing to lose.
   const finishEditing = () => {
     const before = beforeEditing.current
-    const startedEmpty = before?.sheets.find((s) => s.id === activeId)?.goals.length === 0
-    if (before && !startedEmpty && describe(before) !== describe({ sheets, library })) setAskingToSave(true)
-    else stopEditing()
+    if (!before || changesSince(before).length === 0) return stopEditing()
+    const startedEmpty = firstRun || before.sheets.find((s) => s.key === activeId)?.goals.length === 0
+    if (startedEmpty) saveChanges()
+    else setAskingToSave(true)
   }
   const discardChanges = () => {
     const before = beforeEditing.current
     if (before) {
       setSheets(before.sheets)
-      setLibrary(before.library)
-      setActiveId(before.sheets.some((s) => s.id === activeId) ? activeId : before.activeId)
+      setActiveId(before.sheets.some((s) => s.key === activeId) ? activeId : before.activeId)
     }
+    setError(null)
     stopEditing()
   }
 
@@ -485,7 +607,7 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
   // Rows per week: the date row, then a row per goal or empty slot.
   const bodyRows = weeks.length * (1 + rowsPerWeek)
 
-  const switchSheet = (id: number) => {
+  const switchSheet = (id: string) => {
     setDrag(null)
     setRevealed(null)
     setActiveId(id)
@@ -494,18 +616,20 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
   const addSheet = () => {
     if (sheets.length >= MAX_SHEETS) return
     tipDone('tabs', 'save')
-    const id = Math.max(...sheets.map((s) => s.id)) + 1
-    // It starts with the same dates as the plan that's showing.
-    setSheets((all) => [...all, newSheet(id, nextSheetName(all), { ...range })])
-    switchSheet(id)
+    let n = 1
+    while (sheets.some((s) => s.key === `new-${n}`)) n++
+    const key = `new-${n}`
+    // It starts with the same dates as the schedule that's showing.
+    setSheets((all) => [...all, newSheet(key, nextSheetName(all), { ...range })])
+    switchSheet(key)
   }
   // Deletes a plan (never the last one). If it was showing, the plan beside it is shown instead.
-  const removeSheet = (id: number) => {
+  const removeSheet = (id: string) => {
     if (sheets.length <= 1) return
-    const index = sheets.findIndex((s) => s.id === id)
-    const remaining = sheets.filter((s) => s.id !== id)
+    const index = sheets.findIndex((s) => s.key === id)
+    const remaining = sheets.filter((s) => s.key !== id)
     setSheets(remaining)
-    if (id === sheet.id) switchSheet(remaining[Math.min(index, remaining.length - 1)].id)
+    if (id === sheet.key) switchSheet(remaining[Math.min(index, remaining.length - 1)].key)
   }
   // The day the "take a day off" tip points at: the first goal's first day (still in the plan).
   const tipDay =
@@ -535,6 +659,11 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
       className="mx-auto max-w-full overflow-x-auto"
       style={{ paddingRight: Math.max(0, overhangPx - GRIP_COLUMN_PX) }}
     >
+      {error && (
+        <p role="alert" className="mb-2 max-w-md text-base text-destructive">
+          {error}
+        </p>
+      )}
       <table className="border-collapse">
         <thead>
           {/* The title, centred over the day columns. It floats over its row, so it never widens the columns. */}
@@ -543,7 +672,9 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
             <td />
             <th colSpan={7} className="relative h-10 p-0">
               <h2 className="absolute bottom-2 left-1/2 -translate-x-1/2 text-base font-semibold whitespace-nowrap">
-                Habits for {date(dayAt(range.first))} – {date(dayAt(range.last))}
+                {started
+                  ? `Habits for ${date(dayAt(range.first))} – ${date(dayAt(range.last))}`
+                  : `Starts ${withWeekday(dayAt(range.first))}`}
               </h2>
             </th>
           </tr>
@@ -698,6 +829,25 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
                     w === weeks.length - 1 && row === goals.length - 1 && emptySlots === 0
                       ? 'border-b border-b-foreground/25'
                       : ''
+                  // In the previous cycle (on screen because another tab's cycle needs this row): what was recorded,
+                  // greyed and read-only, if the habit was in that cycle and the day wasn't taken off.
+                  const key = resultKey(goal.id, day)
+                  if (
+                    !inPlan(offset) &&
+                    inPrevious(offset) &&
+                    previous?.goals.some((g) => g.id === goal.id) &&
+                    !previous.removedDays.has(key)
+                  )
+                    return (
+                      <td
+                        key={day}
+                        aria-label={`${goal.name}, ${withWeekday(day)} (last cycle)`}
+                        className={`p-0 text-center align-middle text-xl font-bold opacity-50 ${columnTint(column)} ${lines(column)}`}
+                        style={{ height: ROW_PX, boxShadow: frame, background: cellSurface(row, column) }}
+                      >
+                        {showsFor(goal, results.get(key))}
+                      </td>
+                    )
                   // Not in this plan (another plan's day, or just filling out the week): faint diagonal lines (the same as a
                   // removed day), and nothing to tap.
                   if (!inPlan(offset))
@@ -709,25 +859,16 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
                         style={{ height: ROW_PX, boxShadow: frame, backgroundImage: OUTSIDE_PLAN }}
                       />
                     )
-                  const key = `${goal.id}|${day}`
                   const removed = removedDays.has(key)
+                  const value = results.get(key)
                   return (
                     <DayCell
                       key={day}
                       label={`${goal.name}, ${withWeekday(day)}`}
                       editing={editing}
-                      shows={
-                        goal.kind === 'number'
-                          ? typeof values[key] === 'number'
-                            ? shortNumber(values[key])
-                            : ''
-                          : goal.kind === 'choice'
-                            ? String(values[key] ?? '')
-                            : ticked.has(key)
-                              ? (goal.kind === 'toggle' && goal.mark) || '✓'
-                              : ''
-                      }
-                      future={day > today}
+                      shows={showsFor(goal, value)}
+                      // Not recordable: after today, before the schedule starts, or not saved yet (a new schedule).
+                      future={day > today || !started || !sheet.id}
                       removed={removed}
                       widthPx={columnPx}
                       // A removed day gets the same faint diagonal lines as days outside the plan.
@@ -743,23 +884,25 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
                       onTap={() =>
                         goal.kind === 'number'
                           ? setRecording({
-                              key,
+                              habitId: goal.id,
+                              date: day,
                               kind: 'number',
                               goalName: goal.name,
                               dayLabel: withWeekday(day),
                               settings: goal.number,
-                              value: typeof values[key] === 'number' ? values[key] : undefined,
+                              value: value && 'number' in value ? value.number : undefined,
                             })
                           : goal.kind === 'choice'
                             ? setRecording({
-                                key,
+                                habitId: goal.id,
+                                date: day,
                                 kind: 'choice',
                                 goalName: goal.name,
                                 dayLabel: withWeekday(day),
                                 settings: goal.choice,
-                                value: typeof values[key] === 'string' ? values[key] : undefined,
+                                value: value && 'emoji' in value ? value.emoji : undefined,
                               })
-                            : toggle(key)
+                            : toggle(goal.id, day)
                       }
                       onRemove={() => setDayRemoved(key, true)}
                       onRestore={() => setDayRemoved(key, false)}
@@ -815,11 +958,11 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
                 className={tip === 'tabs' ? 'animate-pulse rounded-md ring-2 ring-primary' : ''}
               >
                 <SheetTabs
-                  sheets={sheets}
-                  activeId={sheet.id}
+                  sheets={sheets.map((s) => ({ id: s.key, name: s.name }))}
+                  activeId={sheet.key}
                   editing={editing}
                   onSelect={switchSheet}
-                  onRename={(id, name) => setSheets((all) => all.map((s) => (s.id === id ? { ...s, name } : s)))}
+                  onRename={(id, name) => setSheets((all) => all.map((s) => (s.key === id ? { ...s, name } : s)))}
                   onAdd={addSheet}
                   onRemove={removeSheet}
                 />
@@ -839,13 +982,16 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
       )}
       <RecordDialog
         recording={recording}
-        onSave={(value) => recording && saveValue(recording.key, value)}
-        onClear={() => recording && clearValue(recording.key)}
+        onSave={(value) =>
+          recording &&
+          record(recording.habitId, recording.date, typeof value === 'number' ? { number: value } : { emoji: value })
+        }
+        onClear={() => recording && record(recording.habitId, recording.date, undefined)}
         onClose={() => setRecording(null)}
       />
       <SaveChangesDialog
         open={askingToSave}
-        onSave={stopEditing}
+        onSave={saveChanges}
         onDiscard={discardChanges}
         onKeepEditing={() => setAskingToSave(false)}
       />

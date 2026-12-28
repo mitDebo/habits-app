@@ -3,15 +3,10 @@ import { Link } from 'react-router'
 import type { Session } from '@supabase/supabase-js'
 import { Button } from '@/components/ui/button'
 import { getProfile, updateProfile, type WeekStart } from '@/profile/api'
-import { resetPrototype } from '@/prototype/storage'
 import {
   dateFormats,
   formatDate,
   formatShortDate,
-  saveDateFormat,
-  savedDateFormat,
-  saveShortDateFormat,
-  savedShortDateFormat,
   shortDateFormats,
   type DateFormatId,
   type ShortDateFormatId,
@@ -27,8 +22,8 @@ type Status = { kind: 'idle' } | { kind: 'saved' } | { kind: 'error'; messages: 
 export function SettingsPage({ session }: { session: Session }) {
   const [timeZone, setTimeZone] = useState<string | null>(null)
   const [weekStart, setWeekStart] = useState<WeekStart>('sunday')
-  const [dateFormat, setDateFormat] = useState<DateFormatId>(savedDateFormat)
-  const [shortDateFormat, setShortDateFormat] = useState<ShortDateFormatId>(savedShortDateFormat)
+  const [dateFormat, setDateFormat] = useState<DateFormatId>(dateFormats[0].id)
+  const [shortDateFormat, setShortDateFormat] = useState<ShortDateFormatId>(shortDateFormats[0].id)
   const [loadFailed, setLoadFailed] = useState(false)
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
 
@@ -37,6 +32,8 @@ export function SettingsPage({ session }: { session: Session }) {
       if (!profile) return setLoadFailed(true)
       setTimeZone(profile.timeZone)
       setWeekStart(profile.weekStart)
+      setDateFormat(profile.dateFormat)
+      setShortDateFormat(profile.shortDateFormat)
     })
   }, [session.access_token])
 
@@ -48,9 +45,7 @@ export function SettingsPage({ session }: { session: Session }) {
 
   const save = async () => {
     if (!timeZone) return
-    saveDateFormat(dateFormat)
-    saveShortDateFormat(shortDateFormat)
-    const result = await updateProfile(session.access_token, { timeZone, weekStart })
+    const result = await updateProfile(session.access_token, { timeZone, weekStart, dateFormat, shortDateFormat })
     setStatus(result.ok ? { kind: 'saved' } : { kind: 'error', messages: result.errors })
   }
 
@@ -139,48 +134,9 @@ export function SettingsPage({ session }: { session: Session }) {
         </p>
       )}
 
-      <ResetPrototypeData />
-
       <Link to="/" className="underline">
         Back
       </Link>
     </section>
-  )
-}
-
-// Wipes the prototype's goals and plans in this browser (after a "yes"), back to how a new user starts: no
-// goals and one empty plan for this week.
-function ResetPrototypeData() {
-  const [step, setStep] = useState<'ask' | 'confirm' | 'done'>('ask')
-  return (
-    <div className="mt-4 flex flex-col items-start gap-2 border-t pt-4">
-      <h3 className="font-semibold">Prototype data</h3>
-      <p className="text-base text-muted-foreground">
-        Your habits and schedules are kept in this browser for now. Resetting deletes them all here.
-      </p>
-      {step === 'ask' && (
-        <Button variant="outline" onClick={() => setStep('confirm')}>
-          Reset prototype data
-        </Button>
-      )}
-      {step === 'confirm' && (
-        <div className="flex items-center gap-2">
-          <span className="text-base">Delete all your habits and schedules?</span>
-          <Button
-            variant="destructive"
-            onClick={() => {
-              resetPrototype()
-              setStep('done')
-            }}
-          >
-            Reset
-          </Button>
-          <Button variant="outline" onClick={() => setStep('ask')}>
-            Cancel
-          </Button>
-        </div>
-      )}
-      {step === 'done' && <p className="text-base">Done. You're starting fresh.</p>}
-    </div>
   )
 }

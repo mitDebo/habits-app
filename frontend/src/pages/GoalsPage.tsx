@@ -1,53 +1,72 @@
 import { useEffect, useState } from 'react'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { describeGoal, loadPrototype, savePrototype, type MockGoal, type PrototypeData } from '@/prototype/storage'
+import { useAuth } from '@/auth/context'
+import { createHabit, deleteHabit, describeHabit, listHabits, updateHabit, type Habit } from '@/habits/api'
+import { listSchedules } from '@/schedules/api'
 import { GoalDialog } from '@/week/GoalDialog'
 import type { NewGoal } from '@/week/goalKinds'
 
 const corners = 'rounded-[5px]'
 
-// Your goals (prototype: saved in this browser, shared with the week grid). Each shows its kind and settings
-// and which plans it's in. New goal opens the same Add a goal box as the grid (just the New tabs); a goal
-// made here isn't in any plan until you add it to one from the grid's edit mode.
+// Your habits, from the server. Each shows its kind and settings and which schedules it's in. New habit opens
+// the same Add a habit box as the grid (just the New tabs); a habit made here isn't in any schedule until you
+// add it to one from the grid's edit mode.
 export function GoalsPage() {
-  const [data, setData] = useState<PrototypeData>(() => loadPrototype() ?? { goals: [], sheets: [] })
+  const token = useAuth().session?.access_token ?? ''
+  // Null while loading.
+  const [habits, setHabits] = useState<Habit[] | null>(null)
+  // Schedule id → name, for "In Mornings, Evenings".
+  const [scheduleNames, setScheduleNames] = useState<Record<string, string>>({})
+  const [error, setError] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   // The habit open in the Edit habit box (null when none is).
-  const [editing, setEditing] = useState<MockGoal | null>(null)
+  const [editing, setEditing] = useState<Habit | null>(null)
   // The goal whose Delete is waiting for a "yes" (null when none is).
-  const [confirming, setConfirming] = useState<number | null>(null)
+  const [confirming, setConfirming] = useState<string | null>(null)
 
-  // Every change is saved straight away.
-  useEffect(() => savePrototype(data), [data])
+  // Loads your habits and the names of your schedules.
+  useEffect(() => {
+    let current = true
+    Promise.all([listHabits(token), listSchedules(token)]).then(([habitsResult, schedulesResult]) => {
+      if (!current) return
+      if (!habitsResult.ok) return setError(habitsResult.errors.join(' '))
+      setHabits(habitsResult.value)
+      if (schedulesResult.ok) setScheduleNames(Object.fromEntries(schedulesResult.value.map((s) => [s.id, s.name])))
+    })
+    return () => {
+      current = false
+    }
+  }, [token])
 
-  const create = (newGoal: NewGoal) =>
-    setData((d) => ({ ...d, goals: [...d.goals, { id: Math.max(0, ...d.goals.map((g) => g.id)) + 1, ...newGoal }] }))
+  // Every change goes to the server straight away; the list then shows what the server has.
+  const create = async (newGoal: NewGoal) => {
+    const result = await createHabit(token, newGoal)
+    if (!result.ok) return setError(result.errors.join(' '))
+    setError(null)
+    setHabits((all) => [...(all ?? []), result.value])
+  }
 
   // Saving an edit: the habit keeps its id (so its schedules and records stay with it) and its kind (the box
   // only offers that kind); everything else is replaced by what was saved.
-  const saveEdit = (changed: NewGoal) => {
+  const saveEdit = async (changed: NewGoal) => {
     if (!editing || changed.kind !== editing.kind) return
-    setData((d) => ({ ...d, goals: d.goals.map((g) => (g.id === editing.id ? { ...changed, id: g.id } : g)) }))
+    const result = await updateHabit(token, editing.id, changed)
+    if (!result.ok) return setError(result.errors.join(' '))
+    setError(null)
+    setHabits((all) => (all ?? []).map((h) => (h.id === result.value.id ? result.value : h)))
   }
 
-  // Deleting a goal takes it out of every plan too, along with everything recorded for it.
-  const remove = (id: number) => {
-    const notThisGoal = (key: string) => !key.startsWith(`${id}|`)
-    setData((d) => ({
-      goals: d.goals.filter((g) => g.id !== id),
-      sheets: d.sheets.map((s) => ({
-        ...s,
-        goalIds: s.goalIds.filter((g) => g !== id),
-        ticked: s.ticked.filter(notThisGoal),
-        removedDays: s.removedDays.filter(notThisGoal),
-        values: Object.fromEntries(Object.entries(s.values).filter(([key]) => notThisGoal(key))),
-      })),
-    }))
+  // Deleting a habit takes it out of every schedule too. (What was recorded for it stays on the server, hidden.)
+  const remove = async (id: string) => {
     setConfirming(null)
+    const result = await deleteHabit(token, id)
+    if (!result.ok) return setError(result.errors.join(' '))
+    setError(null)
+    setHabits((all) => (all ?? []).filter((h) => h.id !== id))
   }
 
-  const plansWith = (goal: MockGoal) => data.sheets.filter((s) => s.goalIds.includes(goal.id)).map((s) => s.name)
+  const plansWith = (habit: Habit) => habit.schedules.map((id) => scheduleNames[id]).filter(Boolean)
 
   return (
     <section className="flex max-w-xl flex-col gap-4">
@@ -59,27 +78,35 @@ export function GoalsPage() {
         </Button>
       </div>
 
-      {data.goals.length === 0 ? (
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+
+      {habits === null ? (
+        !error && <p>Loading…</p>
+      ) : habits.length === 0 ? (
         <p className="text-base text-muted-foreground">
           No habits yet. Make one here with New habit, or from the week grid's edit mode (the gear, then +).
         </p>
       ) : (
         <ul className="flex flex-col divide-y rounded-md border">
-          {data.goals.map((goal) => {
+          {habits.map((goal) => {
             const plans = plansWith(goal)
             return (
               <li key={goal.id} className="flex items-center gap-3 px-3 py-2">
                 <div className="flex min-w-0 flex-1 flex-col">
                   <span className="font-medium [overflow-wrap:anywhere]">{goal.name}</span>
-                  <span className="text-sm text-muted-foreground">{describeGoal(goal)}</span>
+                  <span className="text-sm text-muted-foreground">{describeHabit(goal)}</span>
                   <span className="text-xs text-muted-foreground italic">
                     {plans.length > 0 ? `In ${plans.join(', ')}` : 'Not in any schedule'}
                   </span>
                 </div>
                 {confirming === goal.id ? (
-                  // Asks first: deleting also takes it out of its plans, with everything recorded for it.
+                  // Asks first: deleting also takes it out of its schedules.
                   <div className="flex items-center gap-2 text-sm">
-                    <span>{plans.length > 0 ? 'Delete it and its records?' : 'Delete?'}</span>
+                    <span>{plans.length > 0 ? 'Delete it from your schedules?' : 'Delete?'}</span>
                     <Button size="sm" variant="destructive" className={corners} onClick={() => remove(goal.id)}>
                       Delete
                     </Button>

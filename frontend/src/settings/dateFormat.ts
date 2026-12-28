@@ -1,9 +1,8 @@
-// How dates are written across the app. Prototype: the choice is kept in this browser only
-// (like light/dark), not in your profile on the server.
+// How dates are written across the app. Both choices are kept in your profile on the server, so they follow you
+// between devices (only light/dark stays per browser).
 export type DateFormatId = 'd-mon-y' | 'd-month-y' | 'mon-d-y' | 'month-d-y' | 'mdy-slash' | 'dmy-slash' | 'iso'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-const STORAGE_KEY = 'dateFormat'
 const pad = (n: number) => String(n).padStart(2, '0')
 
 type Parts = { y: number; m: number; d: number; month: string; mon: string }
@@ -27,29 +26,9 @@ export function formatDate(iso: string, id: DateFormatId) {
   return format.write({ y, m, d, month, mon: month.slice(0, 3) })
 }
 
-export function savedDateFormat(): DateFormatId {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY)
-    if (dateFormats.some((f) => f.id === saved)) return saved as DateFormatId
-  } catch {
-    // Storage can be blocked (e.g. private windows); use the default.
-  }
-  return dateFormats[0].id
-}
-
-export function saveDateFormat(id: DateFormatId) {
-  try {
-    localStorage.setItem(STORAGE_KEY, id)
-  } catch {
-    // Not remembered; nothing else to do.
-  }
-}
-
 // The short dates over each day in the week grid: just day and month (the year is obvious there).
-// A separate choice from the full date format. Kept in this browser too.
+// A separate choice from the full date format.
 export type ShortDateFormatId = 'd-mon' | 'mon-d' | 'm/d' | 'd/m' | 'm-d'
-
-const SHORT_STORAGE_KEY = 'shortDateFormat'
 
 // Each choice, in the order the Settings list shows them. The first one is the default.
 export const shortDateFormats: { id: ShortDateFormatId; write: (p: Parts) => string }[] = [
@@ -65,22 +44,4 @@ export function formatShortDate(iso: string, id: ShortDateFormatId) {
   const month = MONTHS[m - 1]
   const format = shortDateFormats.find((f) => f.id === id) ?? shortDateFormats[0]
   return format.write({ y, m, d, month, mon: month.slice(0, 3) })
-}
-
-export function savedShortDateFormat(): ShortDateFormatId {
-  try {
-    const saved = localStorage.getItem(SHORT_STORAGE_KEY)
-    if (shortDateFormats.some((f) => f.id === saved)) return saved as ShortDateFormatId
-  } catch {
-    // Storage can be blocked (e.g. private windows); use the default.
-  }
-  return shortDateFormats[0].id
-}
-
-export function saveShortDateFormat(id: ShortDateFormatId) {
-  try {
-    localStorage.setItem(SHORT_STORAGE_KEY, id)
-  } catch {
-    // Not remembered; nothing else to do.
-  }
 }

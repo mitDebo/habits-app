@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import type { User } from '@supabase/supabase-js'
 import { LoginDialog } from '@/auth/LoginDialog'
-import { endDevSession } from '@/auth/devSession'
 import { supabase } from '@/auth/supabase'
 import { useTheme, type Theme } from '@/theme/theme'
 
@@ -135,7 +134,6 @@ export function AccountMenu({ user }: { user?: User }) {
               type="button"
               onClick={() => {
                 setOpen(false)
-                endDevSession()
                 supabase.auth.signOut()
               }}
               className="border-t px-3 py-2 text-left hover:bg-accent"
