@@ -95,6 +95,22 @@ public sealed class HabitService(HabitsDbContext db, TimeProvider clock, Schedul
         return new CurrentHabit(current, schedulesOf.GetValueOrDefault(current.RootId) ?? []);
     }
 
+    // Delete a habit (by its root id): every version in its chain is marked deleted, so it's gone everywhere it's read.
+    // Nothing else is written: its schedule rows and results stay, and are filtered out when read. 404 when it isn't
+    // the caller's, doesn't exist or was already deleted.
+    public async Task<Outcome<bool>> DeleteAsync(Guid userId, Guid habitId, CancellationToken ct)
+    {
+        var versions = await db.Habits.Where(h => h.UserId == userId && h.RootId == habitId).ToListAsync(ct);
+        if (versions.Count == 0)
+            return Outcome<bool>.NotFound();
+
+        var now = clock.GetUtcNow();
+        foreach (var version in versions)
+            version.DeletedAt = now;
+        await db.SaveChangesAsync(ct);
+        return true;
+    }
+
     // Supersedes the current version and adds the next one, in one transaction. Superseding is saved first: only one
     // version per habit may be current (a unique index), so the new one can't be written while the old one still is.
     // Null when another edit made a new version at the same moment (that index refused this one).

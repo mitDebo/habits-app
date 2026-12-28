@@ -35,6 +35,7 @@ public static class HabitEndpoints
         app.MapGet("/api/habits", ListHabits);
         app.MapGet("/api/habits/{habitId:guid}", GetHabit);
         app.MapPut("/api/habits/{habitId:guid}", UpdateHabit);
+        app.MapDelete("/api/habits/{habitId:guid}", DeleteHabit);
         return app;
     }
 
@@ -71,6 +72,14 @@ public static class HabitEndpoints
         CancellationToken ct) =>
         (await habits.UpdateAsync(user.UserId(), habitId, new HabitService.HabitState(body.Name, body.Kind, body.Settings), ct))
             .ToHttp(h => Results.Ok(ToResponse(h.Habit, h.Schedules)));
+
+    // Delete a habit (by its root id). 204; 404 when it isn't the caller's, doesn't exist or was already deleted.
+    private static async Task<IResult> DeleteHabit(
+        [FromRoute] Guid habitId,
+        ClaimsPrincipal user,
+        [FromServices] HabitService habits,
+        CancellationToken ct) =>
+        (await habits.DeleteAsync(user.UserId(), habitId, ct)).ToHttp(_ => Results.NoContent());
 
     private static HabitResponse ToResponse(Habit habit, IReadOnlyList<Guid> schedules)
     {
