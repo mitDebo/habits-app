@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { authCallbackUrl } from '@/auth/context'
-import { devSignInAvailable, startDevSession } from '@/auth/devSession'
 import { supabase } from '@/auth/supabase'
 
 // Corners for the box's buttons and email field: a little rounded, less than the app's default.
@@ -58,16 +57,16 @@ function LoginForm({ onClose }: { onClose: () => void }) {
           ×
         </button>
       </div>
-      <SignInOptions onDone={onClose} autoFocus />
+      <SignInOptions autoFocus />
     </div>
   )
 }
 
 // The ways to sign in: email first (a magic link: no password), then the three "continue with" buttons.
 // Used in the Login pop-up and right on the About page. Signing in the first time also makes the account.
-// `onDone`: called after the dev-only "Skip sign-in" (to close the pop-up). `autoFocus`: put the cursor in
-// the email box straight away (in the pop-up, not on the About page, where it would jump the page down).
-export function SignInOptions({ onDone, autoFocus = false }: { onDone?: () => void; autoFocus?: boolean }) {
+// `autoFocus`: put the cursor in the email box straight away (in the pop-up, not on the About page, where it
+// would jump the page down).
+export function SignInOptions({ autoFocus = false }: { autoFocus?: boolean }) {
   // Its own id, so the About page's form and the pop-up's never clash.
   const emailId = useId()
   const [email, setEmail] = useState('')
@@ -135,21 +134,6 @@ export function SignInOptions({ onDone, autoFocus = false }: { onDone?: () => vo
         <p role="alert" className="text-destructive">
           {error}
         </p>
-      )}
-
-      {/* Only when running on your own computer with `npm run dev` (never on the live site): skip signing in
-          and use a pretend account, for trying the mockup from a phone. */}
-      {devSignInAvailable && (
-        <Button
-          variant="ghost"
-          className={`${corners} border border-dashed text-muted-foreground`}
-          onClick={() => {
-            startDevSession()
-            onDone?.()
-          }}
-        >
-          Skip sign-in (dev)
-        </Button>
       )}
     </div>
   )
