@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using static HabitsApp.Api.IntegrationTests.Endpoints.Habits.HabitsApi;
+using static HabitsApp.Api.IntegrationTests.Endpoints.Schedules.SchedulesApi;
 
 namespace HabitsApp.Api.IntegrationTests.Endpoints.Habits;
 
@@ -11,16 +13,8 @@ namespace HabitsApp.Api.IntegrationTests.Endpoints.Habits;
 // An edit updates the current version in place unless a result has been recorded since that version was created;
 // then it makes a new version (same root id, parent = the old version, which is marked superseded).
 // Answers 200 with the habit, shaped like GET /api/habits/{habitId}. "Today" is the profile's (America/New_York).
-public class HabitEditTests(HabitsApiFactory factory) : ScheduleApiTest(factory)
+public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
 {
-    private sealed record HabitBody(
-        Guid Id,
-        string Kind,
-        string Name,
-        JsonElement Settings,
-        List<Guid> Schedules
-    );
-
     private sealed record VersionRow(
         Guid Id,
         Guid? ParentId,
@@ -32,24 +26,8 @@ public class HabitEditTests(HabitsApiFactory factory) : ScheduleApiTest(factory)
     private const string Pages = """{"step":1,"min":0,"max":50,"unit":"pages"}""";
     private const string Lunch = """{"options":[{"emoji":"🥗","name":"Salad"},{"emoji":"🍔"},{"emoji":"🍕"}]}""";
 
-    private static Task<HttpResponseMessage> PutHabit(HttpClient client, Guid habitId, string json) =>
-        SendJson(client, HttpMethod.Put, $"/api/habits/{habitId}", json);
-
     private static string Habit(string name, string kind, string settings) =>
         $$"""{"name":"{{name}}","kind":"{{kind}}","settings":{{settings}}}""";
-
-    private static async Task<HabitBody> Edited(HttpResponseMessage response)
-    {
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<HabitBody>(Ct))!;
-    }
-
-    private static async Task<HabitBody> GetHabit(HttpClient client, Guid habitId)
-    {
-        var response = await client.GetAsync($"/api/habits/{habitId}", Ct);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<HabitBody>(Ct))!;
-    }
 
     // Every version of a habit, oldest first, read straight from the table (versions aren't part of the API).
     private static async Task<List<VersionRow>> Versions(Guid habitId)
@@ -63,13 +41,6 @@ public class HabitEditTests(HabitsApiFactory factory) : ScheduleApiTest(factory)
             """).ToListAsync(Ct);
     }
 
-    private static void AssertJson(string expected, JsonElement actual) =>
-        Assert.True(JsonElement.DeepEquals(JsonDocument.Parse(expected).RootElement, actual),
-            $"Expected {expected} but got {actual.GetRawText()}");
-
-    private static void AssertJson(string expected, string actual) =>
-        AssertJson(expected, JsonDocument.Parse(actual).RootElement);
-
     // ---- in place: nothing recorded yet ----------------------------------------------------------
     // With no results, nothing depends on the habit's old name or meaning: every edit updates its one row.
 
@@ -80,10 +51,10 @@ public class HabitEditTests(HabitsApiFactory factory) : ScheduleApiTest(factory)
         var client = await NewUser();
         var read = await CreateHabit(client, "Raed");
 
-        var habit = await Edited(await PutHabit(client, read, Habit("Read", "toggle", """{"mark":"✓"}""")));
+        var habit = await ReadHabit(await PutHabit(client, read, Habit("Read", "toggle", """{"mark":"✓"}""")));
 
         Assert.Equal((read, "Read"), (habit.Id, habit.Name));
-        Assert.Equal("Read", (await GetHabit(client, read)).Name);
+        Assert.Equal("Read", (await ReadHabit(await GetHabit(client, read))).Name);
         var version = Assert.Single(await Versions(read));
         Assert.Equal((read, "Read", false), (version.Id, version.Name, version.Superseded));
     }
@@ -96,7 +67,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ScheduleApiTest(factory)
         var client = await NewUser();
         var pages = await CreateHabit(client, "Pages", "number", Pages);
 
-        var habit = await Edited(await PutHabit(client, pages,
+        var habit = await ReadHabit(await PutHabit(client, pages,
             Habit("Pages", "number", """{"step":5,"min":0,"max":100,"unit":"minutes"}""")));
 
         AssertJson("""{"step":5,"min":0,"max":100,"unit":"minutes","displayType":"entry"}""", habit.Settings);
@@ -112,7 +83,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ScheduleApiTest(factory)
         var client = await NewUser();
         var lunch = await CreateHabit(client, "Lunch", "choice", Lunch);
 
-        var habit = await Edited(await PutHabit(client, lunch,
+        var habit = await ReadHabit(await PutHabit(client, lunch,
             Habit("Lunch", "choice", """{"options":[{"emoji":"🍕","name":"Pizza"},{"emoji":"🥗"}],"displayType":"wheel"}""")));
 
         AssertJson("""{"options":[{"emoji":"🍕","name":"Pizza"},{"emoji":"🥗"}],"displayType":"wheel"}""", habit.Settings);
@@ -126,7 +97,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ScheduleApiTest(factory)
         var client = await NewUser();
         var pages = await CreateHabit(client, "Pages", "number", Pages);
 
-        var habit = await Edited(await PutHabit(client, pages,
+        var habit = await ReadHabit(await PutHabit(client, pages,
             Habit("Reading", "number", """{"step":1,"min":0,"max":30,"unit":"pages","displayType":"slider"}""")));
 
         Assert.Equal("Reading", habit.Name);
@@ -143,7 +114,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ScheduleApiTest(factory)
         var client = await NewUser();
         var pages = await CreateHabit(client, "Pages", "number", Pages);
 
-        var habit = await Edited(await PutHabit(client, pages, Habit("  Reading  ", "number", """{"step":1,"unit":"  "}""")));
+        var habit = await ReadHabit(await PutHabit(client, pages, Habit("  Reading  ", "number", """{"step":1,"unit":"  "}""")));
 
         Assert.Equal("Reading", habit.Name);
         AssertJson("""{"step":1,"displayType":"entry"}""", habit.Settings);
@@ -158,7 +129,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ScheduleApiTest(factory)
         var pages = await CreateHabit(client, "Pages", "number", Pages);
         var before = Assert.Single(await Versions(pages));
 
-        var habit = await Edited(await PutHabit(client, pages, Habit(" Pages ", "number", Pages)));
+        var habit = await ReadHabit(await PutHabit(client, pages, Habit(" Pages ", "number", Pages)));
 
         Assert.Equal("Pages", habit.Name);
         Assert.Equal(before, Assert.Single(await Versions(pages)));
@@ -174,7 +145,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ScheduleApiTest(factory)
             $$"""{"name":"Weekly","start":"2026-11-16","cycleLength":7,"habits":[{"habitId":"{{read}}"}]}"""));
         var scheduleId = JsonDocument.Parse(await schedule.Content.ReadAsStringAsync(Ct)).RootElement[0].GetProperty("id").GetGuid();
 
-        var habit = await Edited(await PutHabit(client, read, Habit("Reading", "toggle", """{"mark":"✗"}""")));
+        var habit = await ReadHabit(await PutHabit(client, read, Habit("Reading", "toggle", """{"mark":"✗"}""")));
 
         Assert.Equal((read, "toggle", "Reading"), (habit.Id, habit.Kind, habit.Name));
         AssertJson("""{"mark":"✗"}""", habit.Settings);
@@ -191,7 +162,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ScheduleApiTest(factory)
         await PutSchedules(client, Save(
             $$"""{"name":"Weekly","start":"2026-11-16","cycleLength":7,"habits":[{"habitId":"{{read}}"}]}"""));
 
-        await Edited(await PutHabit(client, read, Habit("Reading", "toggle", """{"mark":"✓"}""")));
+        await ReadHabit(await PutHabit(client, read, Habit("Reading", "toggle", """{"mark":"✓"}""")));
 
         var listed = await client.GetAsync("/api/schedules", Ct);
         var schedule = JsonDocument.Parse(await listed.Content.ReadAsStringAsync(Ct)).RootElement[0];
