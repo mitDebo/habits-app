@@ -12,7 +12,8 @@ export type Profile = {
 
 export const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
-// Creates the profile on first visit; returns the existing one otherwise.
+// Creates the profile on first visit; returns the existing one otherwise (unchanged: the time zone sent is only
+// used for a new profile). Also how pages read your profile: the server has no plain GET for it.
 // Returns null if it couldn't be done (server error or no connection).
 export async function ensureProfile(token: string): Promise<Profile | null> {
   try {
@@ -24,11 +25,6 @@ export async function ensureProfile(token: string): Promise<Profile | null> {
   } catch {
     return null
   }
-}
-
-export async function getProfile(token: string): Promise<Profile | null> {
-  const res = await apiFetch('/api/me', token)
-  return res.ok ? ((await res.json()) as Profile) : null
 }
 
 export type SaveResult = { ok: true; profile: Profile } | { ok: false; errors: string[] }
