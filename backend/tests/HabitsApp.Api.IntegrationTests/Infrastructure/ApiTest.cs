@@ -3,6 +3,9 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using static HabitsApp.Api.IntegrationTests.Endpoints.Habits.HabitsApi;
+using static HabitsApp.Api.IntegrationTests.Endpoints.Recording.ResultsApi;
+using static HabitsApp.Api.IntegrationTests.Endpoints.Schedules.SchedulesApi;
 
 namespace HabitsApp.Api.IntegrationTests.Infrastructure;
 
@@ -27,6 +30,40 @@ public abstract class ApiTest(HabitsApiFactory factory) : IClassFixture<HabitsAp
     // Noon in New York on the given day, so "today" for a New York profile is that day.
     protected void Today(int year, int month, int day) =>
         Factory.Clock.Set(new DateTimeOffset(year, month, day, 17, 0, 0, TimeSpan.Zero));
+
+    // ---- shared scenarios ----
+
+    // Wed 18 Nov 2026, a day in the weekly schedule below.
+    protected static readonly DateOnly Wed18 = new(2026, 11, 18);
+
+    // Today Wed 18 Nov, and a new user with the given habits (made by the callback) in a weekly schedule from Mon 16,
+    // so today can be recorded.
+    protected async Task<HttpClient> UserWithWeeklySchedule(Func<HttpClient, Task<Guid[]>> habits)
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        await CreateSchedule(client, ScheduleWith("Weekly", "2026-11-16", 7, await habits(client)));
+        return client;
+    }
+
+    // A new user with one toggle in that weekly schedule, recorded today; then the clock moves a minute on, so
+    // whatever happens next is later than the result.
+    protected async Task<(HttpClient Client, Guid Habit)> RecordedToggle(string name)
+    {
+        Guid habit = default;
+        var client = await UserWithWeeklySchedule(async c => [habit = await CreateHabit(c, name)]);
+        await Recorded(await PutResult(client, habit, Wed18, """{"toggled":true}"""));
+        Factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        return (client, habit);
+    }
+
+    // That recorded toggle, then deleted.
+    protected async Task<(HttpClient Client, Guid Habit)> DeletedToggle(string name)
+    {
+        var (client, habit) = await RecordedToggle(name);
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteHabit(client, habit)).StatusCode);
+        return (client, habit);
+    }
 
     // A signed-in user whose first visit hasn't happened yet, so there's no profile.
     protected HttpClient UserWithoutProfile() => Factory.CreateClientFor(Guid.NewGuid());

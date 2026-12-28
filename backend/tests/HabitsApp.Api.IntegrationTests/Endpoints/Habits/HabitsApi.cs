@@ -29,6 +29,9 @@ public static class HabitsApi
     public static Task<HttpResponseMessage> PutHabit(HttpClient client, Guid habitId, string json) =>
         ApiTest.SendJson(client, HttpMethod.Put, $"/api/habits/{habitId}", json);
 
+    public static Task<HttpResponseMessage> DeleteHabit(HttpClient client, Guid habitId) =>
+        client.DeleteAsync($"/api/habits/{habitId}", ApiTest.Ct);
+
     // A 201 from POST, and the habit it created.
     public static async Task<HabitBody> Created(HttpResponseMessage response)
     {
@@ -50,13 +53,16 @@ public static class HabitsApi
         return (await response.Content.ReadFromJsonAsync<List<HabitBody>>(ApiTest.Ct))!;
     }
 
+    // A habit's state for POST or PUT: { "name", "kind", "settings" } (settings as JSON; left out when null).
+    public static string HabitJson(string name, string kind = "toggle", string? settings = null) =>
+        settings is null
+            ? $$"""{"name":"{{name}}","kind":"{{kind}}"}"""
+            : $$"""{"name":"{{name}}","kind":"{{kind}}","settings":{{settings}}}""";
+
     // A habit for the signed-in user (a toggle unless told otherwise; settings as JSON); returns its id.
     public static async Task<Guid> CreateHabit(HttpClient client, string name, string kind = "toggle", string? settings = null)
     {
-        var json = settings is null
-            ? $$"""{"name":"{{name}}","kind":"{{kind}}"}"""
-            : $$"""{"name":"{{name}}","kind":"{{kind}}","settings":{{settings}}}""";
-        var response = await PostHabit(client, json);
+        var response = await PostHabit(client, HabitJson(name, kind, settings));
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<CreatedHabit>(ApiTest.Ct))!.Id;
     }
