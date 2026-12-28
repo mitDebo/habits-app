@@ -445,7 +445,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         var saved = await Saved(await PutSchedules(client, Save(EditItem(a, "A renamed"))));
 
         Assert.Equal([2, 1], saved.Select(s => s.Revision));
-        Assert.Equal(b, saved[1]);
+        Assert.Equivalent(b, saved[1]);
     }
 
     [Fact]
@@ -484,7 +484,8 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
 
         var saved = await Saved(await PutSchedules(client, """{"schedules":[]}"""));
 
-        Assert.Equal([a, b], saved);
+        Assert.Equal([a.Id, b.Id], saved.Select(s => s.Id));   // same schedules, same order
+        Assert.Equivalent(new[] { a, b }, saved, strict: true);   // and unchanged
     }
 
     // A sample of each mistake; ScheduleRulesTests covers every rule. Errors name the schedule's place in the save.
