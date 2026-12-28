@@ -29,6 +29,9 @@ public static class HabitsApi
     public static Task<HttpResponseMessage> PutHabit(HttpClient client, Guid habitId, string json) =>
         ApiTest.SendJson(client, HttpMethod.Put, $"/api/habits/{habitId}", json);
 
+    public static Task<HttpResponseMessage> DeleteHabit(HttpClient client, Guid habitId) =>
+        client.DeleteAsync($"/api/habits/{habitId}", ApiTest.Ct);
+
     // A 201 from POST, and the habit it created.
     public static async Task<HabitBody> Created(HttpResponseMessage response)
     {
