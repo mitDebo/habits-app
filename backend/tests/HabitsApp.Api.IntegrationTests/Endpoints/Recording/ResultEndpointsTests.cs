@@ -3,6 +3,9 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using static HabitsApp.Api.IntegrationTests.Endpoints.Habits.HabitsApi;
+using static HabitsApp.Api.IntegrationTests.Endpoints.Recording.ResultsApi;
+using static HabitsApp.Api.IntegrationTests.Endpoints.Schedules.SchedulesApi;
 
 namespace HabitsApp.Api.IntegrationTests.Endpoints.Recording;
 
@@ -11,13 +14,8 @@ namespace HabitsApp.Api.IntegrationTests.Endpoints.Recording;
 // choice { "emoji": "🥗" }; answers 200 with { "habitId", "date", "value" }.
 // DELETE /api/results/{habitId}/{date} clears a day. GET /api/results?from=&to= lists the caller's results.
 // "Today" is the profile's (America/New_York). Most tests record on Wed 18 Nov 2026, in a weekly schedule from Mon 16.
-public class ResultEndpointsTests(HabitsApiFactory factory) : ScheduleApiTest(factory)
+public class ResultEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
 {
-    private sealed record ResultBody(
-        Guid HabitId,
-        DateOnly Date,
-        JsonElement Value
-    );
 
     private static readonly DateOnly Wed18 = new(2026, 11, 18);
 
@@ -38,26 +36,6 @@ public class ResultEndpointsTests(HabitsApiFactory factory) : ScheduleApiTest(fa
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return client;
     }
-
-    private static Task<HttpResponseMessage> PutResult(HttpClient client, Guid habitId, DateOnly date, string value) =>
-        SendJson(client, HttpMethod.Put, $"/api/results/{habitId}/{date:yyyy-MM-dd}", value);
-
-    private static async Task<ResultBody> Recorded(HttpResponseMessage response)
-    {
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<ResultBody>(Ct))!;
-    }
-
-    private static async Task<List<ResultBody>> GetResults(HttpClient client, string from, string to)
-    {
-        var response = await client.GetAsync($"/api/results?from={from}&to={to}", Ct);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<List<ResultBody>>(Ct))!;
-    }
-
-    private static void AssertJson(string expected, JsonElement actual) =>
-        Assert.True(JsonElement.DeepEquals(JsonDocument.Parse(expected).RootElement, actual),
-            $"Expected {expected} but got {actual.GetRawText()}");
 
     // ---- recording and reading back ------------------------------------------------------------
 
@@ -428,9 +406,6 @@ public class ResultEndpointsTests(HabitsApiFactory factory) : ScheduleApiTest(fa
 
     // ---- clearing a day -------------------------------------------------------------------------
     // DELETE soft-deletes the day's result (204); recording the day again revives the row. Same day rules as recording.
-
-    private static Task<HttpResponseMessage> DeleteResult(HttpClient client, Guid habitId, DateOnly date) =>
-        client.DeleteAsync($"/api/results/{habitId}/{date:yyyy-MM-dd}", Ct);
 
     private sealed record StoredResult(
         string Value,

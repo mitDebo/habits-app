@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using static HabitsApp.Api.IntegrationTests.Endpoints.Habits.HabitsApi;
+using static HabitsApp.Api.IntegrationTests.Endpoints.Schedules.SchedulesApi;
 
 namespace HabitsApp.Api.IntegrationTests.Endpoints.Schedules;
 
@@ -13,63 +15,8 @@ namespace HabitsApp.Api.IntegrationTests.Endpoints.Schedules;
 //   { "habitId", "name", "kind", "settings", "removedDays" }
 // and its "previousCycle" { "first", "last", "habits" } (left out when there isn't one).
 // GET /api/habits lists, for each habit, the active schedules it's in. "Today" is the profile's (America/New_York).
-public class ScheduleHabitsTests(HabitsApiFactory factory) : ScheduleApiTest(factory)
+public class ScheduleHabitsTests(HabitsApiFactory factory) : ApiTest(factory)
 {
-    private sealed record CycleBody(
-        DateOnly First,
-        DateOnly Last
-    );
-
-    private sealed record ScheduleHabitBody(
-        Guid HabitId,
-        string Name,
-        string Kind,
-        JsonElement Settings,
-        List<int> RemovedDays
-    );
-
-    private sealed record PreviousCycleBody(
-        DateOnly First,
-        DateOnly Last,
-        List<ScheduleHabitBody> Habits
-    );
-
-    private sealed record ScheduleBody(
-        Guid Id,
-        int Revision,
-        string Name,
-        int CycleLength,
-        CycleBody CurrentCycle,
-        bool Started,
-        List<ScheduleHabitBody> Habits,
-        PreviousCycleBody? PreviousCycle
-    );
-
-    private sealed record HabitBody(
-        Guid Id,
-        string Name,
-        List<Guid> Schedules
-    );
-
-    private static async Task<List<ScheduleBody>> Saved(HttpResponseMessage response)
-    {
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<List<ScheduleBody>>(Ct))!;
-    }
-
-    private static async Task<List<ScheduleBody>> ListSchedules(HttpClient client)
-    {
-        var response = await client.GetAsync("/api/schedules", Ct);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<List<ScheduleBody>>(Ct))!;
-    }
-
-    private static async Task<List<HabitBody>> ListHabits(HttpClient client)
-    {
-        var response = await client.GetAsync("/api/habits", Ct);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<List<HabitBody>>(Ct))!;
-    }
 
     // One habit in a save: its id and, when given, its removed days.
     private static string Habit(Guid habitId, params int[] removedDays) =>
@@ -86,10 +33,6 @@ public class ScheduleHabitsTests(HabitsApiFactory factory) : ScheduleApiTest(fac
         habits is null
             ? $$"""{"id":"{{schedule.Id}}","revision":{{schedule.Revision}},"name":"{{name ?? schedule.Name}}","start":"{{schedule.CurrentCycle.First:yyyy-MM-dd}}","cycleLength":{{schedule.CycleLength}}}"""
             : $$"""{"id":"{{schedule.Id}}","revision":{{schedule.Revision}},"name":"{{name ?? schedule.Name}}","start":"{{schedule.CurrentCycle.First:yyyy-MM-dd}}","cycleLength":{{schedule.CycleLength}},"habits":{{habits}}}""";
-
-    private static void AssertJson(string expected, JsonElement actual) =>
-        Assert.True(JsonElement.DeepEquals(JsonDocument.Parse(expected).RootElement, actual),
-            $"Expected {expected} but got {actual.GetRawText()}");
 
     // ---- adding habits and reading them back -------------------------------------------------
 
