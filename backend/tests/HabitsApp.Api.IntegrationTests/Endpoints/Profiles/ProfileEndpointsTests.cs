@@ -3,7 +3,7 @@ using System.Net.Http.Json;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
-namespace HabitsApp.Api.IntegrationTests.Endpoints;
+namespace HabitsApp.Api.IntegrationTests.Endpoints.Profiles;
 
 // Spec: v1-test-scenarios / slice 1 — profile & settings.
 // POST /api/me on first visit creates the profile; PATCH /api/me changes settings.

@@ -76,9 +76,10 @@ the `habits` schema; nothing points at Supabase's `auth` schema.
 
 ## Tests
 
-Both test projects mirror the API's folders where it helps (`Habits/HabitRulesTests.cs`,
-`Endpoints/HabitEndpointsTests.cs`). `Infrastructure/` holds test setup: the in-memory app
-(`HabitsApiFactory`), the shared `ApiTest` base class, the test database, test tokens and the test clock.
+Both test projects are organized by feature, like the API: unit tests as `Habits/HabitRulesTests.cs`, integration
+tests under `Endpoints/<feature>/` (`Endpoints/Habits/HabitEndpointsTests.cs`, `Endpoints/Schedules/…`). Namespaces
+follow folders. `Infrastructure/` holds test setup: the in-memory app (`HabitsApiFactory`), the shared `ApiTest` and
+`ScheduleApiTest` base classes, the test database, test tokens and the test clock.
 
 - **Unit tests** (`HabitsApp.Api.UnitTests`): the rules (`HabitRules`, `ScheduleRules`, `ScheduleCycles`, …).
   No web host, no database.

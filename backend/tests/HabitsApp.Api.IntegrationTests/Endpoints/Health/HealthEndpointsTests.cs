@@ -2,7 +2,7 @@ using System.Net;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 
-namespace HabitsApp.Api.IntegrationTests.Endpoints;
+namespace HabitsApp.Api.IntegrationTests.Endpoints.Health;
 
 // Spec: v1-test-scenarios / slice 0 — GET /api/health, no token needed.
 // 200 only when the app can actually reach its database, so a deploy with a

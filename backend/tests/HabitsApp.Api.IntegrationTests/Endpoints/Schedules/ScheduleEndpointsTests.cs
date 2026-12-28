@@ -4,7 +4,7 @@ using HabitsApp.Api.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
-namespace HabitsApp.Api.IntegrationTests.Endpoints;
+namespace HabitsApp.Api.IntegrationTests.Endpoints.Schedules;
 
 // Spec: v1-test-scenarios / slice 3 — schedules: schedules, start & length.
 // GET returns active schedules, oldest first:
