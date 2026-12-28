@@ -9,8 +9,9 @@ namespace HabitsApp.Api.Habits;
 // HTTP only: read the request and the signed-in user, call HabitService, turn the outcome into a response.
 public static class HabitEndpoints
 {
-    // POST body. Settings stay raw JSON until the kind is known, so a bad kind is a clean 400 on "kind".
-    public sealed record CreateHabitRequest(
+    // POST and PUT body: the habit's full state. Settings stay raw JSON until the kind is known, so a bad kind is a
+    // clean 400 on "kind".
+    public sealed record HabitRequest(
         string? Name,
         string? Kind,
         JsonElement? Settings
@@ -33,16 +34,17 @@ public static class HabitEndpoints
         app.MapPost("/api/habits", CreateHabit);
         app.MapGet("/api/habits", ListHabits);
         app.MapGet("/api/habits/{habitId:guid}", GetHabit);
+        app.MapPut("/api/habits/{habitId:guid}", UpdateHabit);
         return app;
     }
 
     // Create a habit. 201 with the habit.
     private static async Task<IResult> CreateHabit(
-        [FromBody] CreateHabitRequest body,
+        [FromBody] HabitRequest body,
         ClaimsPrincipal user,
         [FromServices] HabitService habits,
         CancellationToken ct) =>
-        (await habits.CreateAsync(user.UserId(), new HabitService.NewHabit(body.Name, body.Kind, body.Settings), ct))
+        (await habits.CreateAsync(user.UserId(), new HabitService.HabitState(body.Name, body.Kind, body.Settings), ct))
             .ToHttp(habit => Results.Created($"/api/habits/{habit.RootId}", ToResponse(habit, [])));
 
     // The user's current habits, oldest first.
@@ -59,6 +61,16 @@ public static class HabitEndpoints
         [FromServices] HabitService habits,
         CancellationToken ct) =>
         (await habits.GetAsync(user.UserId(), habitId, ct)).ToHttp(h => Results.Ok(ToResponse(h.Habit, h.Schedules)));
+
+    // Edit a habit: the full new state. 200 with the habit (its id stays the root id, even after a new version).
+    private static async Task<IResult> UpdateHabit(
+        [FromRoute] Guid habitId,
+        [FromBody] HabitRequest body,
+        ClaimsPrincipal user,
+        [FromServices] HabitService habits,
+        CancellationToken ct) =>
+        (await habits.UpdateAsync(user.UserId(), habitId, new HabitService.HabitState(body.Name, body.Kind, body.Settings), ct))
+            .ToHttp(h => Results.Ok(ToResponse(h.Habit, h.Schedules)));
 
     private static HabitResponse ToResponse(Habit habit, IReadOnlyList<Guid> schedules)
     {
