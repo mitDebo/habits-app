@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowUp, Plus, Settings } from 'lucide-react'
-import type { WeekStart } from '@/profile/api'
+import type { Profile, WeekStart } from '@/profile/api'
 import { addDays, daysBetween, weekdayOf } from '@/dates/dates'
 import { loadPrototype, savePrototype, type MockGoal, type PrototypeData } from '@/prototype/storage'
-import { formatDate, formatShortDate, savedDateFormat, savedShortDateFormat } from '@/settings/dateFormat'
+import { formatDate, formatShortDate } from '@/settings/dateFormat'
 import { GoalDialog } from '@/week/GoalDialog'
 import type { NewGoal } from '@/week/goalKinds'
 import { DayCell } from '@/week/DayCell'
@@ -185,7 +185,8 @@ function startOfWeek(today: string, weekStart: WeekStart) {
 // with a date line and then a row per goal. Days the calendar shows that aren't in this plan (before it
 // starts, after it ends, or in another plan) get faint diagonal lines and can't be ticked.
 // Days after today are greyed out and can't be ticked. Everything is saved in this browser for now.
-export function WeekTable({ today, weekStart }: { today: string; weekStart: WeekStart }) {
+export function WeekTable({ profile }: { profile: Profile }) {
+  const { today, weekStart, dateFormat, shortDateFormat } = profile
   // The plans (tabs along the bottom) and which one is showing. Everything below works on the showing one.
   // A day column's width: slimmer on small phones.
   const columnPx = useNarrowScreen() ? NARROW_COLUMN_PX : COLUMN_PX
@@ -257,8 +258,6 @@ export function WeekTable({ today, weekStart }: { today: string; weekStart: Week
     )
   }
 
-  const [dateFormat] = useState(savedDateFormat)
-  const [shortDateFormat] = useState(savedShortDateFormat)
   // Short dates with a space ("19 Oct", "Oct 19") are stacked on two lines so they fit their box with
   // room to spare; the number ones ("10/19") stay on one. The date row is taller only when it needs to be.
   const shortDate = (iso: string) => formatShortDate(iso, shortDateFormat).split(' ')

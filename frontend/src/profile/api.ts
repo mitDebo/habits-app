@@ -1,7 +1,14 @@
 import { apiFetch, readFieldErrors } from '@/api/client'
+import type { DateFormatId, ShortDateFormatId } from '@/settings/dateFormat'
 
 export type WeekStart = 'sunday' | 'monday'
-export type Profile = { timeZone: string; weekStart: WeekStart; today: string }
+export type Profile = {
+  timeZone: string
+  weekStart: WeekStart
+  dateFormat: DateFormatId
+  shortDateFormat: ShortDateFormatId
+  today: string
+}
 
 export const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
@@ -29,7 +36,7 @@ export type SaveResult = { ok: true; profile: Profile } | { ok: false; errors: s
 // Sends only the fields given. On a 400, returns the server's reasons.
 export async function updateProfile(
   token: string,
-  changes: Partial<Pick<Profile, 'timeZone' | 'weekStart'>>,
+  changes: Partial<Pick<Profile, 'timeZone' | 'weekStart' | 'dateFormat' | 'shortDateFormat'>>,
 ): Promise<SaveResult> {
   const res = await apiFetch('/api/me', token, { method: 'PATCH', body: JSON.stringify(changes) })
   if (res.ok) return { ok: true, profile: (await res.json()) as Profile }

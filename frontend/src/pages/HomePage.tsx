@@ -54,7 +54,7 @@ export function HomePage({ session }: { session: Session }) {
           </div>
         </div>
       )}
-      {profile ? <WeekTable today={profile.today} weekStart={profile.weekStart} /> : !profileFailed && <p>Loading…</p>}
+      {profile ? <WeekTable profile={profile} /> : !profileFailed && <p>Loading…</p>}
     </section>
   )
 }

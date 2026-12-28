@@ -8,10 +8,6 @@ import {
   dateFormats,
   formatDate,
   formatShortDate,
-  saveDateFormat,
-  savedDateFormat,
-  saveShortDateFormat,
-  savedShortDateFormat,
   shortDateFormats,
   type DateFormatId,
   type ShortDateFormatId,
@@ -27,8 +23,8 @@ type Status = { kind: 'idle' } | { kind: 'saved' } | { kind: 'error'; messages: 
 export function SettingsPage({ session }: { session: Session }) {
   const [timeZone, setTimeZone] = useState<string | null>(null)
   const [weekStart, setWeekStart] = useState<WeekStart>('sunday')
-  const [dateFormat, setDateFormat] = useState<DateFormatId>(savedDateFormat)
-  const [shortDateFormat, setShortDateFormat] = useState<ShortDateFormatId>(savedShortDateFormat)
+  const [dateFormat, setDateFormat] = useState<DateFormatId>(dateFormats[0].id)
+  const [shortDateFormat, setShortDateFormat] = useState<ShortDateFormatId>(shortDateFormats[0].id)
   const [loadFailed, setLoadFailed] = useState(false)
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
 
@@ -37,6 +33,8 @@ export function SettingsPage({ session }: { session: Session }) {
       if (!profile) return setLoadFailed(true)
       setTimeZone(profile.timeZone)
       setWeekStart(profile.weekStart)
+      setDateFormat(profile.dateFormat)
+      setShortDateFormat(profile.shortDateFormat)
     })
   }, [session.access_token])
 
@@ -48,9 +46,7 @@ export function SettingsPage({ session }: { session: Session }) {
 
   const save = async () => {
     if (!timeZone) return
-    saveDateFormat(dateFormat)
-    saveShortDateFormat(shortDateFormat)
-    const result = await updateProfile(session.access_token, { timeZone, weekStart })
+    const result = await updateProfile(session.access_token, { timeZone, weekStart, dateFormat, shortDateFormat })
     setStatus(result.ok ? { kind: 'saved' } : { kind: 'error', messages: result.errors })
   }
 
