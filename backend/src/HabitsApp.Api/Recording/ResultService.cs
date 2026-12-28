@@ -110,8 +110,11 @@ public sealed class ResultService(HabitsDbContext db, TimeProvider clock, Schedu
         if (last.DayNumber - first.DayNumber + 1 > MaxRangeDays)
             return Outcome<List<Result>>.Invalid(ValidationError.On("to", $"At most {MaxRangeDays} days at a time."));
 
+        // A deleted habit's results stay in the table but aren't listed: only habits with a version left (the model
+        // filters deleted ones out) count.
         return await db.Results
             .Where(r => r.UserId == userId && r.Date >= first && r.Date <= last)
+            .Where(r => db.Habits.Any(h => h.RootId == r.RootHabitId))
             .OrderBy(r => r.Date).ThenBy(r => r.RootHabitId)
             .ToListAsync(ct);
     }
