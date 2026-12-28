@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import type { Session } from '@supabase/supabase-js'
 import { Button } from '@/components/ui/button'
-import { getProfile, updateProfile, type WeekStart } from '@/profile/api'
+import { ensureProfile, updateProfile, type WeekStart } from '@/profile/api'
 import {
   dateFormats,
   formatDate,
@@ -28,7 +28,7 @@ export function SettingsPage({ session }: { session: Session }) {
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
 
   useEffect(() => {
-    getProfile(session.access_token).then((profile) => {
+    ensureProfile(session.access_token).then((profile) => {
       if (!profile) return setLoadFailed(true)
       setTimeZone(profile.timeZone)
       setWeekStart(profile.weekStart)
