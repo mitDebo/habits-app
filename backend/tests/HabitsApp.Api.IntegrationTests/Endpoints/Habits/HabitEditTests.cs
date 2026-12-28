@@ -27,9 +27,6 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
     private const string Pages = """{"step":1,"min":0,"max":50,"unit":"pages"}""";
     private const string Lunch = """{"options":[{"emoji":"🥗","name":"Salad"},{"emoji":"🍔"},{"emoji":"🍕"}]}""";
 
-    private static string Habit(string name, string kind, string settings) =>
-        $$"""{"name":"{{name}}","kind":"{{kind}}","settings":{{settings}}}""";
-
     // Every version of a habit, oldest first, read straight from the table (versions aren't part of the API).
     private static async Task<List<VersionRow>> Versions(Guid habitId)
     {
@@ -52,7 +49,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         var client = await NewUser();
         var read = await CreateHabit(client, "Raed");
 
-        var habit = await ReadHabit(await PutHabit(client, read, Habit("Read", "toggle", """{"mark":"✓"}""")));
+        var habit = await ReadHabit(await PutHabit(client, read, HabitJson("Read", "toggle", """{"mark":"✓"}""")));
 
         Assert.Equal((read, "Read"), (habit.Id, habit.Name));
         Assert.Equal("Read", (await ReadHabit(await GetHabit(client, read))).Name);
@@ -69,7 +66,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         var pages = await CreateHabit(client, "Pages", "number", Pages);
 
         var habit = await ReadHabit(await PutHabit(client, pages,
-            Habit("Pages", "number", """{"step":5,"min":0,"max":100,"unit":"minutes"}""")));
+            HabitJson("Pages", "number", """{"step":5,"min":0,"max":100,"unit":"minutes"}""")));
 
         AssertJson("""{"step":5,"min":0,"max":100,"unit":"minutes","displayType":"entry"}""", habit.Settings);
         var version = Assert.Single(await Versions(pages));
@@ -85,7 +82,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         var lunch = await CreateHabit(client, "Lunch", "choice", Lunch);
 
         var habit = await ReadHabit(await PutHabit(client, lunch,
-            Habit("Lunch", "choice", """{"options":[{"emoji":"🍕","name":"Pizza"},{"emoji":"🥗"}],"displayType":"wheel"}""")));
+            HabitJson("Lunch", "choice", """{"options":[{"emoji":"🍕","name":"Pizza"},{"emoji":"🥗"}],"displayType":"wheel"}""")));
 
         AssertJson("""{"options":[{"emoji":"🍕","name":"Pizza"},{"emoji":"🥗"}],"displayType":"wheel"}""", habit.Settings);
         Assert.Single(await Versions(lunch));
@@ -99,7 +96,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         var pages = await CreateHabit(client, "Pages", "number", Pages);
 
         var habit = await ReadHabit(await PutHabit(client, pages,
-            Habit("Reading", "number", """{"step":1,"min":0,"max":30,"unit":"pages","displayType":"slider"}""")));
+            HabitJson("Reading", "number", """{"step":1,"min":0,"max":30,"unit":"pages","displayType":"slider"}""")));
 
         Assert.Equal("Reading", habit.Name);
         var version = Assert.Single(await Versions(pages));
@@ -115,7 +112,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         var client = await NewUser();
         var pages = await CreateHabit(client, "Pages", "number", Pages);
 
-        var habit = await ReadHabit(await PutHabit(client, pages, Habit("  Reading  ", "number", """{"step":1,"unit":"  "}""")));
+        var habit = await ReadHabit(await PutHabit(client, pages, HabitJson("  Reading  ", "number", """{"step":1,"unit":"  "}""")));
 
         Assert.Equal("Reading", habit.Name);
         AssertJson("""{"step":1,"displayType":"entry"}""", habit.Settings);
@@ -130,7 +127,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         var pages = await CreateHabit(client, "Pages", "number", Pages);
         var before = Assert.Single(await Versions(pages));
 
-        var habit = await ReadHabit(await PutHabit(client, pages, Habit(" Pages ", "number", Pages)));
+        var habit = await ReadHabit(await PutHabit(client, pages, HabitJson(" Pages ", "number", Pages)));
 
         Assert.Equal("Pages", habit.Name);
         Assert.Equal(before, Assert.Single(await Versions(pages)));
@@ -142,11 +139,9 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         Today(2026, 11, 18);
         var client = await NewUser();
         var read = await CreateHabit(client, "Read");
-        var schedule = await PutSchedules(client, Save(
-            $$"""{"name":"Weekly","start":"2026-11-16","cycleLength":7,"habits":[{"habitId":"{{read}}"}]}"""));
-        var scheduleId = JsonDocument.Parse(await schedule.Content.ReadAsStringAsync(Ct)).RootElement[0].GetProperty("id").GetGuid();
+        var scheduleId = (await CreateSchedule(client, ScheduleWith("Weekly", "2026-11-16", 7, read))).Id;
 
-        var habit = await ReadHabit(await PutHabit(client, read, Habit("Reading", "toggle", """{"mark":"✗"}""")));
+        var habit = await ReadHabit(await PutHabit(client, read, HabitJson("Reading", "toggle", """{"mark":"✗"}""")));
 
         Assert.Equal((read, "toggle", "Reading"), (habit.Id, habit.Kind, habit.Name));
         AssertJson("""{"mark":"✗"}""", habit.Settings);
@@ -160,10 +155,9 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         Today(2026, 11, 18);
         var client = await NewUser();
         var read = await CreateHabit(client, "Read");
-        await PutSchedules(client, Save(
-            $$"""{"name":"Weekly","start":"2026-11-16","cycleLength":7,"habits":[{"habitId":"{{read}}"}]}"""));
+        await CreateSchedule(client, ScheduleWith("Weekly", "2026-11-16", 7, read));
 
-        await ReadHabit(await PutHabit(client, read, Habit("Reading", "toggle", """{"mark":"✓"}""")));
+        await ReadHabit(await PutHabit(client, read, HabitJson("Reading", "toggle", """{"mark":"✓"}""")));
 
         var listed = await client.GetAsync("/api/schedules", Ct);
         var schedule = JsonDocument.Parse(await listed.Content.ReadAsStringAsync(Ct)).RootElement[0];
@@ -176,34 +170,12 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
     // included, makes a new version, and the old one keeps its name and settings for the cycles that used it.
     // (Cleared results don't count.) The habit keeps its id (the root id) throughout.
 
-    private static readonly DateOnly Wed18 = new(2026, 11, 18);
-
-    // Today Wed 18 Nov; the habits in a weekly schedule from Mon 16, so today can be recorded.
-    private static async Task InWeeklySchedule(HttpClient client, params Guid[] habits)
-    {
-        var items = string.Join(",", habits.Select(h => $$"""{"habitId":"{{h}}"}"""));
-        await Saved(await PutSchedules(client, Save(
-            $$"""{"name":"Weekly","start":"2026-11-16","cycleLength":7,"habits":[{{items}}]}""")));
-    }
-
-    // A toggle in a weekly schedule, recorded today.
-    private async Task<(HttpClient Client, Guid Habit)> RecordedToggle(string name)
-    {
-        Today(2026, 11, 18);
-        var client = await NewUser();
-        var habit = await CreateHabit(client, name);
-        await InWeeklySchedule(client, habit);
-        await Recorded(await PutResult(client, habit, Wed18, """{"toggled":true}"""));
-        Factory.Clock.Advance(TimeSpan.FromMinutes(1));
-        return (client, habit);
-    }
-
     [Fact]
     public async Task Renaming_a_habit_with_a_result_makes_a_new_version()
     {
         var (client, read) = await RecordedToggle("Read");
 
-        var habit = await ReadHabit(await PutHabit(client, read, Habit("Reading", "toggle", """{"mark":"✓"}""")));
+        var habit = await ReadHabit(await PutHabit(client, read, HabitJson("Reading", "toggle", """{"mark":"✓"}""")));
 
         Assert.Equal((read, "Reading"), (habit.Id, habit.Name));
         var versions = await Versions(read);
@@ -219,7 +191,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
     {
         var (client, junk) = await RecordedToggle("Junk food");
 
-        await ReadHabit(await PutHabit(client, junk, Habit("Junk food", "toggle", """{"mark":"✗"}""")));
+        await ReadHabit(await PutHabit(client, junk, HabitJson("Junk food", "toggle", """{"mark":"✗"}""")));
 
         var versions = await Versions(junk);
         Assert.Equal(2, versions.Count);
@@ -231,15 +203,13 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
     [Fact]
     public async Task A_mixed_edit_after_a_result_makes_one_new_version()
     {
-        Today(2026, 11, 18);
-        var client = await NewUser();
-        var pages = await CreateHabit(client, "Pages", "number", Pages);
-        await InWeeklySchedule(client, pages);
+        Guid pages = default;
+        var client = await UserWithWeeklySchedule(async c => [pages = await CreateHabit(c, "Pages", "number", Pages)]);
         await Recorded(await PutResult(client, pages, Wed18, """{"number":20}"""));
         Factory.Clock.Advance(TimeSpan.FromMinutes(1));
 
         var habit = await ReadHabit(await PutHabit(client, pages,
-            Habit("Reading", "number", """{"step":1,"min":0,"max":100,"unit":"pages"}""")));
+            HabitJson("Reading", "number", """{"step":1,"min":0,"max":100,"unit":"pages"}""")));
 
         AssertJson("""{"step":1,"min":0,"max":100,"unit":"pages","displayType":"entry"}""", habit.Settings);
         var versions = await Versions(pages);
@@ -253,10 +223,10 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
     public async Task A_second_edit_with_nothing_recorded_since_updates_the_new_version_in_place()
     {
         var (client, read) = await RecordedToggle("Read");
-        await ReadHabit(await PutHabit(client, read, Habit("Reding", "toggle", """{"mark":"✓"}""")));
+        await ReadHabit(await PutHabit(client, read, HabitJson("Reding", "toggle", """{"mark":"✓"}""")));
         Factory.Clock.Advance(TimeSpan.FromMinutes(1));
 
-        await ReadHabit(await PutHabit(client, read, Habit("Reading", "toggle", """{"mark":"✓"}""")));
+        await ReadHabit(await PutHabit(client, read, HabitJson("Reading", "toggle", """{"mark":"✓"}""")));
 
         Assert.Equal(["Read", "Reading"], (await Versions(read)).Select(v => v.Name));
     }
@@ -267,12 +237,12 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
     public async Task Another_result_after_a_version_means_the_next_edit_makes_another()
     {
         var (client, read) = await RecordedToggle("Read");
-        await ReadHabit(await PutHabit(client, read, Habit("Reading", "toggle", """{"mark":"✓"}""")));
+        await ReadHabit(await PutHabit(client, read, HabitJson("Reading", "toggle", """{"mark":"✓"}""")));
         Factory.Clock.Advance(TimeSpan.FromMinutes(1));
         await Recorded(await PutResult(client, read, Wed18, """{"toggled":true}"""));
         Factory.Clock.Advance(TimeSpan.FromMinutes(1));
 
-        await ReadHabit(await PutHabit(client, read, Habit("Reading books", "toggle", """{"mark":"✓"}""")));
+        await ReadHabit(await PutHabit(client, read, HabitJson("Reading books", "toggle", """{"mark":"✓"}""")));
 
         var versions = await Versions(read);
         Assert.Equal(["Read", "Reading", "Reading books"], versions.Select(v => v.Name));
@@ -287,7 +257,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         var (client, read) = await RecordedToggle("Raed");
         Assert.Equal(HttpStatusCode.NoContent, (await DeleteResult(client, read, Wed18)).StatusCode);
 
-        await ReadHabit(await PutHabit(client, read, Habit("Read", "toggle", """{"mark":"✓"}""")));
+        await ReadHabit(await PutHabit(client, read, HabitJson("Read", "toggle", """{"mark":"✓"}""")));
 
         Assert.Equal("Read", Assert.Single(await Versions(read)).Name);
     }
@@ -298,7 +268,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
     {
         var (client, read) = await RecordedToggle("Read");
 
-        await ReadHabit(await PutHabit(client, read, Habit("Read", "toggle", """{"mark":"✓"}""")));
+        await ReadHabit(await PutHabit(client, read, HabitJson("Read", "toggle", """{"mark":"✓"}""")));
 
         Assert.Single(await Versions(read));
     }
@@ -309,7 +279,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
     {
         var (client, read) = await RecordedToggle("Read");
 
-        await ReadHabit(await PutHabit(client, read, Habit("Reading", "toggle", """{"mark":"✓"}""")));
+        await ReadHabit(await PutHabit(client, read, HabitJson("Reading", "toggle", """{"mark":"✓"}""")));
 
         var result = Assert.Single(await GetResults(client, "2026-11-16", "2026-11-22"));
         Assert.Equal((read, Wed18), (result.HabitId, result.Date));
@@ -325,8 +295,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         Today(2026, 11, 9);
         var client = await NewUser();
         var pages = await CreateHabit(client, "Pages", "number", Pages);
-        await Saved(await PutSchedules(client, Save(
-            $$"""{"name":"Weekly","start":"2026-11-09","cycleLength":7,"habits":[{"habitId":"{{pages}}"}]}""")));
+        await CreateSchedule(client, ScheduleWith("Weekly", "2026-11-09", 7, pages));
         Today(2026, 11, 11);
         await Recorded(await PutResult(client, pages, new DateOnly(2026, 11, 11), """{"number":40}"""));
         return (client, pages);
@@ -340,7 +309,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         var (client, pages) = await PagesSinceMonday9();
         Today(2026, 11, 18);
 
-        await ReadHabit(await PutHabit(client, pages, Habit("Reading", "number", Reading30)));
+        await ReadHabit(await PutHabit(client, pages, HabitJson("Reading", "number", Reading30)));
 
         var schedule = Assert.Single(await ListSchedules(client));
         var current = Assert.Single(schedule.Habits);
@@ -361,7 +330,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         var (client, pages) = await PagesSinceMonday9();
         Factory.Clock.Set(new DateTimeOffset(2026, 11, 16, utcHour, utcMinute, 0, TimeSpan.Zero));
 
-        await ReadHabit(await PutHabit(client, pages, Habit("Reading", "number", Pages)));
+        await ReadHabit(await PutHabit(client, pages, HabitJson("Reading", "number", Pages)));
 
         Today(2026, 11, 18);
         var schedule = Assert.Single(await ListSchedules(client));
@@ -374,12 +343,12 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
     public async Task With_two_versions_in_one_cycle_the_newest_is_shown()
     {
         var (client, read) = await RecordedToggle("Read");
-        await ReadHabit(await PutHabit(client, read, Habit("Reading", "toggle", """{"mark":"✓"}""")));
+        await ReadHabit(await PutHabit(client, read, HabitJson("Reading", "toggle", """{"mark":"✓"}""")));
         Factory.Clock.Advance(TimeSpan.FromMinutes(1));
         await Recorded(await PutResult(client, read, Wed18, """{"toggled":true}"""));
         Factory.Clock.Advance(TimeSpan.FromMinutes(1));
 
-        await ReadHabit(await PutHabit(client, read, Habit("Reading books", "toggle", """{"mark":"✗"}""")));
+        await ReadHabit(await PutHabit(client, read, HabitJson("Reading books", "toggle", """{"mark":"✗"}""")));
 
         var shown = Assert.Single(Assert.Single(await ListSchedules(client)).Habits);
         Assert.Equal("Reading books", shown.Name);
@@ -392,7 +361,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         var (client, pages) = await PagesSinceMonday9();
         Today(2026, 11, 18);
 
-        await ReadHabit(await PutHabit(client, pages, Habit("Reading", "number", Reading30)));
+        await ReadHabit(await PutHabit(client, pages, HabitJson("Reading", "number", Reading30)));
 
         Assert.Equal("Reading", Assert.Single(await ListHabits(client)).Name);
         var habit = await ReadHabit(await GetHabit(client, pages));
@@ -407,7 +376,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         var (client, pages) = await PagesSinceMonday9();
         Today(2026, 11, 18);
 
-        await ReadHabit(await PutHabit(client, pages, Habit("Pages", "number", Reading30)));
+        await ReadHabit(await PutHabit(client, pages, HabitJson("Pages", "number", Reading30)));
 
         AssertJson("""{"number":40}""", Assert.Single(await GetResults(client, "2026-11-09", "2026-11-15")).Value);
     }
@@ -418,7 +387,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
     {
         var (client, pages) = await PagesSinceMonday9();
         Today(2026, 11, 18);
-        await ReadHabit(await PutHabit(client, pages, Habit("Pages", "number", Reading30)));
+        await ReadHabit(await PutHabit(client, pages, HabitJson("Pages", "number", Reading30)));
 
         await AssertValidationError(await PutResult(client, pages, Wed18, """{"number":40}"""), "number");
         await Recorded(await PutResult(client, pages, Wed18, """{"number":30}"""));
@@ -431,11 +400,10 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         Today(2026, 11, 9);
         var client = await NewUser();
         var read = await CreateHabit(client, "Raed");
-        await Saved(await PutSchedules(client, Save(
-            $$"""{"name":"Weekly","start":"2026-11-09","cycleLength":7,"habits":[{"habitId":"{{read}}"}]}""")));
+        await CreateSchedule(client, ScheduleWith("Weekly", "2026-11-09", 7, read));
         Today(2026, 11, 18);
 
-        await ReadHabit(await PutHabit(client, read, Habit("Read", "toggle", """{"mark":"✓"}""")));
+        await ReadHabit(await PutHabit(client, read, HabitJson("Read", "toggle", """{"mark":"✓"}""")));
 
         var schedule = Assert.Single(await ListSchedules(client));
         Assert.Equal("Read", Assert.Single(schedule.Habits).Name);
@@ -474,7 +442,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
     {
         var (client, read) = await RecordedToggle("Read");
 
-        await AssertValidationError(await PutHabit(client, read, Habit("", "toggle", """{"mark":"✓"}""")), "name");
+        await AssertValidationError(await PutHabit(client, read, HabitJson("", "toggle", """{"mark":"✓"}""")), "name");
 
         Assert.Single(await Versions(read));
     }
@@ -514,7 +482,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
             await db.Database.ExecuteSqlAsync($"UPDATE habits.habits SET deleted_at = now() WHERE root_id = {mine}", Ct);
         }
 
-        var response = await PutHabit(client, habit, Habit("Renamed", "toggle", """{"mark":"✓"}"""));
+        var response = await PutHabit(client, habit, HabitJson("Renamed", "toggle", """{"mark":"✓"}"""));
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         if (which == "someone else's")
@@ -527,7 +495,7 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         Today(2026, 11, 18);
         var habit = await CreateHabit(await NewUser(), "Read");
 
-        var response = await PutHabit(Factory.CreateClient(), habit, Habit("Renamed", "toggle", """{"mark":"✓"}"""));
+        var response = await PutHabit(Factory.CreateClient(), habit, HabitJson("Renamed", "toggle", """{"mark":"✓"}"""));
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Equal("Read", Assert.Single(await Versions(habit)).Name);

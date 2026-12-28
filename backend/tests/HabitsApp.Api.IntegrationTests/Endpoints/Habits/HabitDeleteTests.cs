@@ -14,8 +14,6 @@ namespace HabitsApp.Api.IntegrationTests.Endpoints.Habits;
 // "Today" is the profile's (America/New_York).
 public class HabitDeleteTests(HabitsApiFactory factory) : ApiTest(factory)
 {
-    private static readonly DateOnly Wed18 = new(2026, 11, 18);
-
     private sealed record VersionRow(bool Deleted);
 
     private sealed record ScheduleHabitRow(
@@ -47,14 +45,6 @@ public class HabitDeleteTests(HabitsApiFactory factory) : ApiTest(factory)
             """).ToListAsync(Ct);
     }
 
-    // The habits in a weekly schedule starting on the given Monday; returns the schedule.
-    private static async Task<ScheduleBody> WeeklySchedule(HttpClient client, string start, params Guid[] habits)
-    {
-        var items = string.Join(",", habits.Select(h => $$"""{"habitId":"{{h}}"}"""));
-        return Assert.Single(await Saved(await PutSchedules(client, Save(
-            $$"""{"name":"Weekly","start":"{{start}}","cycleLength":7,"habits":[{{items}}]}"""))));
-    }
-
     // ---- deleting, and where it disappears -------------------------------------------------------
 
     [Fact]
@@ -73,12 +63,7 @@ public class HabitDeleteTests(HabitsApiFactory factory) : ApiTest(factory)
     [Fact]
     public async Task Every_version_of_the_habit_is_marked_deleted()
     {
-        Today(2026, 11, 18);
-        var client = await NewUser();
-        var read = await CreateHabit(client, "Read");
-        await WeeklySchedule(client, "2026-11-16", read);
-        await Recorded(await PutResult(client, read, Wed18, """{"toggled":true}"""));
-        Factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        var (client, read) = await RecordedToggle("Read");
         await ReadHabit(await PutHabit(client, read, """{"name":"Reading","kind":"toggle"}"""));
         Assert.Equal(new[] { false, false }, await VersionsDeleted(read));
 
@@ -109,7 +94,7 @@ public class HabitDeleteTests(HabitsApiFactory factory) : ApiTest(factory)
         var client = await NewUser();
         var read = await CreateHabit(client, "Read");
         var run = await CreateHabit(client, "Run");
-        await WeeklySchedule(client, "2026-11-09", read, run);
+        await CreateSchedule(client, ScheduleWith("Weekly", "2026-11-09", 7, read, run));
         Today(2026, 11, 18);
 
         await DeleteHabit(client, read);
@@ -127,7 +112,7 @@ public class HabitDeleteTests(HabitsApiFactory factory) : ApiTest(factory)
         Today(2026, 11, 18);
         var client = await NewUser();
         var read = await CreateHabit(client, "Read");
-        var schedule = await WeeklySchedule(client, "2026-11-16", read);
+        var schedule = await CreateSchedule(client, ScheduleWith("Weekly", "2026-11-16", 7, read));
 
         await DeleteHabit(client, read);
 
@@ -139,11 +124,7 @@ public class HabitDeleteTests(HabitsApiFactory factory) : ApiTest(factory)
     [Fact]
     public async Task A_deleted_habits_results_stay_but_are_no_longer_listed()
     {
-        Today(2026, 11, 18);
-        var client = await NewUser();
-        var read = await CreateHabit(client, "Read");
-        await WeeklySchedule(client, "2026-11-16", read);
-        await Recorded(await PutResult(client, read, Wed18, """{"toggled":true}"""));
+        var (client, read) = await RecordedToggle("Read");
 
         await DeleteHabit(client, read);
 
@@ -163,7 +144,7 @@ public class HabitDeleteTests(HabitsApiFactory factory) : ApiTest(factory)
         var client = await NewUser();
         var read = await CreateHabit(client, "Read");
         var run = await CreateHabit(client, "Run");
-        await WeeklySchedule(client, "2026-11-16", read, run);
+        await CreateSchedule(client, ScheduleWith("Weekly", "2026-11-16", 7, read, run));
         await Recorded(await PutResult(client, run, Wed18, """{"toggled":true}"""));
 
         await DeleteHabit(client, read);
@@ -177,11 +158,7 @@ public class HabitDeleteTests(HabitsApiFactory factory) : ApiTest(factory)
     [Fact]
     public async Task A_new_habit_with_the_same_name_starts_fresh()
     {
-        Today(2026, 11, 18);
-        var client = await NewUser();
-        var old = await CreateHabit(client, "Read");
-        await WeeklySchedule(client, "2026-11-16", old);
-        await Recorded(await PutResult(client, old, Wed18, """{"toggled":true}"""));
+        var (client, old) = await RecordedToggle("Read");
         await DeleteHabit(client, old);
 
         var fresh = await CreateHabit(client, "Read");
@@ -194,22 +171,10 @@ public class HabitDeleteTests(HabitsApiFactory factory) : ApiTest(factory)
     // ---- afterwards, and errors ------------------------------------------------------------------
     // A deleted habit is gone: anything that names it is a 404, exactly like a habit that never existed.
 
-    // Read in a weekly schedule from Mon 16, recorded today (Wed 18), then deleted.
-    private async Task<(HttpClient Client, Guid Read)> DeletedHabitWithAResult()
-    {
-        Today(2026, 11, 18);
-        var client = await NewUser();
-        var read = await CreateHabit(client, "Read");
-        await WeeklySchedule(client, "2026-11-16", read);
-        await Recorded(await PutResult(client, read, Wed18, """{"toggled":true}"""));
-        Assert.Equal(HttpStatusCode.NoContent, (await DeleteHabit(client, read)).StatusCode);
-        return (client, read);
-    }
-
     [Fact]
     public async Task Recording_a_deleted_habit_is_404()
     {
-        var (client, read) = await DeletedHabitWithAResult();
+        var (client, read) = await DeletedToggle("Read");
 
         Assert.Equal(HttpStatusCode.NotFound, (await PutResult(client, read, Wed18, """{"toggled":true}""")).StatusCode);
     }
@@ -217,7 +182,7 @@ public class HabitDeleteTests(HabitsApiFactory factory) : ApiTest(factory)
     [Fact]
     public async Task Clearing_a_deleted_habits_day_is_404()
     {
-        var (client, read) = await DeletedHabitWithAResult();
+        var (client, read) = await DeletedToggle("Read");
 
         Assert.Equal(HttpStatusCode.NotFound, (await DeleteResult(client, read, Wed18)).StatusCode);
     }
@@ -225,7 +190,7 @@ public class HabitDeleteTests(HabitsApiFactory factory) : ApiTest(factory)
     [Fact]
     public async Task Editing_a_deleted_habit_is_404()
     {
-        var (client, read) = await DeletedHabitWithAResult();
+        var (client, read) = await DeletedToggle("Read");
 
         var response = await PutHabit(client, read, """{"name":"Reading","kind":"toggle"}""");
 
@@ -236,7 +201,7 @@ public class HabitDeleteTests(HabitsApiFactory factory) : ApiTest(factory)
     [Fact]
     public async Task Deleting_a_habit_again_is_404()
     {
-        var (client, read) = await DeletedHabitWithAResult();
+        var (client, read) = await DeletedToggle("Read");
 
         Assert.Equal(HttpStatusCode.NotFound, (await DeleteHabit(client, read)).StatusCode);
     }

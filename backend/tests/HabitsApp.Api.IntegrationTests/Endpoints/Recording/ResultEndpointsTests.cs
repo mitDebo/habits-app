@@ -16,26 +16,8 @@ namespace HabitsApp.Api.IntegrationTests.Endpoints.Recording;
 // "Today" is the profile's (America/New_York). Most tests record on Wed 18 Nov 2026, in a weekly schedule from Mon 16.
 public class ResultEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
 {
-
-    private static readonly DateOnly Wed18 = new(2026, 11, 18);
-
     private const string Pages = """{"step":0.5,"min":0,"max":10}""";
     private const string Lunch = """{"options":[{"emoji":"🥗"},{"emoji":"🍔"}]}""";
-
-    // A schedule holding the given habits (no removed days).
-    private static string ScheduleWith(string name, string start, int cycleLength, params Guid[] habits) =>
-        $$"""{"name":"{{name}}","start":"{{start}}","cycleLength":{{cycleLength}},"habits":[{{string.Join(",", habits.Select(h => $$"""{"habitId":"{{h}}"}"""))}}]}""";
-
-    // Today Wed 18 Nov; one weekly schedule from Mon 16 holding the given habits.
-    private async Task<HttpClient> UserWithWeeklySchedule(Func<HttpClient, Task<Guid[]>> habits)
-    {
-        Today(2026, 11, 18);
-        var client = await NewUser();
-        var ids = await habits(client);
-        var response = await PutSchedules(client, Save(ScheduleWith("Weekly", "2026-11-16", 7, ids)));
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return client;
-    }
 
     // ---- recording and reading back ------------------------------------------------------------
 

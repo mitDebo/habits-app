@@ -185,11 +185,6 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
 
     // ---- PUT /api/schedules: editing a schedule ---------------------------------------------------
 
-    // An edit sends the schedule's id, the revision it was based on, and its full new state;
-    // "start" is the current cycle's first day after the edit.
-    private static string Edit(ScheduleBody schedule, string name, string start, int cycleLength) =>
-        $$"""{"schedules":[{"id":"{{schedule.Id}}","revision":{{schedule.Revision}},"name":"{{name}}","start":"{{start}}","cycleLength":{{cycleLength}}}]}""";
-
     private sealed record VersionRow(
         Guid Id,
         Guid? ParentId,
@@ -217,7 +212,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         var client = await NewUser();
         var schedule = Assert.Single(await Saved(await PutSchedules(client, NewSchedule("Weekly", "2026-11-02", 7))));
 
-        var renamed = Assert.Single(await Saved(await PutSchedules(client, Edit(schedule, "Work week", "2026-11-16", 7))));
+        var renamed = Assert.Single(await Saved(await PutSchedules(client, Save(EditItem(schedule, "Work week", "2026-11-16", 7)))));
 
         Assert.Equal(schedule.Id, renamed.Id);
         Assert.Equal(2, renamed.Revision);
@@ -237,7 +232,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         var client = await NewUser();
         var schedule = Assert.Single(await Saved(await PutSchedules(client, NewSchedule("Weekly", "2026-11-02", 7))));
 
-        var shorter = Assert.Single(await Saved(await PutSchedules(client, Edit(schedule, "Weekly", "2026-11-16", 5))));
+        var shorter = Assert.Single(await Saved(await PutSchedules(client, Save(EditItem(schedule, "Weekly", "2026-11-16", 5)))));
 
         Assert.Equal(5, shorter.CycleLength);
         Assert.Equal(new CycleBody(new(2026, 11, 16), new(2026, 11, 20)), shorter.CurrentCycle);
@@ -253,9 +248,9 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Today(2026, 11, 18);
         var client = await NewUser();
         var schedule = Assert.Single(await Saved(await PutSchedules(client, NewSchedule("Weekly", "2026-11-02", 7))));
-        var first = Assert.Single(await Saved(await PutSchedules(client, Edit(schedule, "Work week", "2026-11-16", 7))));
+        var first = Assert.Single(await Saved(await PutSchedules(client, Save(EditItem(schedule, "Work week", "2026-11-16", 7)))));
 
-        var second = Assert.Single(await Saved(await PutSchedules(client, Edit(first, "Office", "2026-11-16", 7))));
+        var second = Assert.Single(await Saved(await PutSchedules(client, Save(EditItem(first, "Office", "2026-11-16", 7)))));
 
         Assert.Equal(3, second.Revision);
         Assert.Equal("Office", second.Name);
@@ -268,10 +263,10 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Today(2026, 11, 10);
         var client = await NewUser();
         var schedule = Assert.Single(await Saved(await PutSchedules(client, NewSchedule("Weekly", "2026-11-02", 7))));
-        var inSecondWeek = Assert.Single(await Saved(await PutSchedules(client, Edit(schedule, "Week 2", "2026-11-09", 7))));
+        var inSecondWeek = Assert.Single(await Saved(await PutSchedules(client, Save(EditItem(schedule, "Week 2", "2026-11-09", 7)))));
 
         Today(2026, 11, 18);
-        await Saved(await PutSchedules(client, Edit(inSecondWeek, "Week 3", "2026-11-16", 7)));
+        await Saved(await PutSchedules(client, Save(EditItem(inSecondWeek, "Week 3", "2026-11-16", 7))));
 
         var versions = await Versions(schedule.Id);
         Assert.Equal(["Weekly", "Week 2", "Week 3"], versions.Select(v => v.Name));
@@ -287,7 +282,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         var client = await NewUser();
         var schedule = Assert.Single(await Saved(await PutSchedules(client, NewSchedule("Later", "2026-11-30", 7))));
 
-        var edited = Assert.Single(await Saved(await PutSchedules(client, Edit(schedule, "December", "2026-11-30", 7))));
+        var edited = Assert.Single(await Saved(await PutSchedules(client, Save(EditItem(schedule, "December", "2026-11-30", 7)))));
 
         Assert.Equal(2, edited.Revision);
         Assert.False(edited.Started);
@@ -312,7 +307,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     {
         var (client, schedule) = await WeeklyScheduleFromMon2Nov();
 
-        var moved = Assert.Single(await Saved(await PutSchedules(client, Edit(schedule, "Weekly", "2026-11-17", 7))));
+        var moved = Assert.Single(await Saved(await PutSchedules(client, Save(EditItem(schedule, "Weekly", "2026-11-17", 7)))));
 
         Assert.Equal(2, moved.Revision);
         Assert.Equal(new CycleBody(new(2026, 11, 17), new(2026, 11, 23)), moved.CurrentCycle);
@@ -327,7 +322,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     {
         var (client, schedule) = await WeeklyScheduleFromMon2Nov();
 
-        var moved = Assert.Single(await Saved(await PutSchedules(client, Edit(schedule, "Renamed", "2026-11-19", 7))));
+        var moved = Assert.Single(await Saved(await PutSchedules(client, Save(EditItem(schedule, "Renamed", "2026-11-19", 7)))));
 
         Assert.Equal(new CycleBody(new(2026, 11, 19), new(2026, 11, 25)), moved.CurrentCycle);
         Assert.Equal("Renamed", moved.Name);
@@ -343,7 +338,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     {
         var (client, schedule) = await WeeklyScheduleFromMon2Nov();
 
-        var moved = Assert.Single(await Saved(await PutSchedules(client, Edit(schedule, "Weekly", "2026-11-14", 7))));
+        var moved = Assert.Single(await Saved(await PutSchedules(client, Save(EditItem(schedule, "Weekly", "2026-11-14", 7)))));
 
         Assert.Equal(new CycleBody(new(2026, 11, 14), new(2026, 11, 20)), moved.CurrentCycle);
         Assert.Equal(new DateOnly[] { new(2026, 11, 2), new(2026, 11, 14) },
@@ -355,7 +350,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     {
         var (client, schedule) = await WeeklyScheduleFromMon2Nov();
 
-        var response = await PutSchedules(client, Edit(schedule, "Weekly", "2026-11-01", 7));
+        var response = await PutSchedules(client, Save(EditItem(schedule, "Weekly", "2026-11-01", 7)));
 
         await AssertValidationError(response, "schedules[0].start");
         Assert.Equal([1], (await ListSchedules(client)).Select(s => s.Revision));
@@ -370,7 +365,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         var client = await NewUser();
         var schedule = Assert.Single(await Saved(await PutSchedules(client, NewSchedule("Later", "2026-11-30", 7))));
 
-        var moved = Assert.Single(await Saved(await PutSchedules(client, Edit(schedule, "Later", "2026-12-02", 7))));
+        var moved = Assert.Single(await Saved(await PutSchedules(client, Save(EditItem(schedule, "Later", "2026-12-02", 7)))));
 
         Assert.Equal(new CycleBody(new(2026, 12, 2), new(2026, 12, 8)), moved.CurrentCycle);
         Assert.False(moved.Started);
@@ -378,12 +373,6 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     }
 
     // ---- PUT /api/schedules: deleting, concurrency and limits -------------------------------
-
-    private static string EditItem(ScheduleBody schedule, string name) =>
-        $$"""{"id":"{{schedule.Id}}","revision":{{schedule.Revision}},"name":"{{name}}","start":"{{schedule.CurrentCycle.First:yyyy-MM-dd}}","cycleLength":{{schedule.CycleLength}}}""";
-
-    private static string DeleteItem(ScheduleBody schedule) =>
-        $$"""{"id":"{{schedule.Id}}","revision":{{schedule.Revision}},"deleted":true}""";
 
     private async Task<(HttpClient Client, ScheduleBody A, ScheduleBody B)> TwoSchedules()
     {
