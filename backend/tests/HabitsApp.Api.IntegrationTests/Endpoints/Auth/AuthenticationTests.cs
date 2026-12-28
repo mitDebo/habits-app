@@ -3,7 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
 
-namespace HabitsApp.Api.IntegrationTests.Endpoints;
+namespace HabitsApp.Api.IntegrationTests.Endpoints.Auth;
 
 // Spec: v1-test-scenarios / slice 0 — secure by default.
 // Every endpoint except /api/health needs a valid, unexpired Supabase access token; otherwise 401.

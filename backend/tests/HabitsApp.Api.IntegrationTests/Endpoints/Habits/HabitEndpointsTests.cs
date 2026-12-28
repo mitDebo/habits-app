@@ -5,7 +5,7 @@ using HabitsApp.Api.Habits;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
-namespace HabitsApp.Api.IntegrationTests.Endpoints;
+namespace HabitsApp.Api.IntegrationTests.Endpoints.Habits;
 
 // Spec: v1-test-scenarios / slice 2 — create & list habits.
 // Request:  { "name": "...", "kind": "toggle" | "number" | "choice", "settings": { ... } }

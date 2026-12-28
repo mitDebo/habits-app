@@ -4,7 +4,7 @@ using System.Text.Json;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
-namespace HabitsApp.Api.IntegrationTests.Endpoints;
+namespace HabitsApp.Api.IntegrationTests.Endpoints.Recording;
 
 // Spec: v1-test-scenarios / slice 5 — recording.
 // PUT /api/results/{habitId}/{date} with the value: toggle { "toggled": true }, number { "number": 7.5 },

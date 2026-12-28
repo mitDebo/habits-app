@@ -4,7 +4,7 @@ using System.Text.Json;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
-namespace HabitsApp.Api.IntegrationTests.Endpoints;
+namespace HabitsApp.Api.IntegrationTests.Endpoints.Schedules;
 
 // Spec: v1-test-scenarios / slice 4 — habits in schedules.
 // A save's schedule items may carry their habits, in order:
