@@ -488,18 +488,21 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         var versionIds = versions.SelectMany(g => g).Select(v => v.Id).ToList();
         var rows = (await db.ScheduleHabits.Where(r => versionIds.Contains(r.ScheduleVersionId)).ToListAsync(ct))
             .ToLookup(r => r.ScheduleVersionId);
+        // Every version of those habits: each cycle shows the one it used (see HabitVersions).
         var rootIds = rows.SelectMany(g => g).Select(r => r.RootHabitId).Distinct().ToList();
-        var habits = await db.Habits
-            .Where(h => h.UserId == profile.UserId && h.SupersededAt == null && rootIds.Contains(h.RootId))
-            .ToDictionaryAsync(h => h.RootId, ct);
+        var habitVersions = (await db.Habits
+            .Where(h => h.UserId == profile.UserId && rootIds.Contains(h.RootId))
+            .ToListAsync(ct))
+            .ToLookup(h => h.RootId);
 
-        // A version's habits, in order (deleted habits are filtered out by the model and so skipped).
-        List<HabitInSchedule> HabitsOf(ScheduleVersion version) =>
+        // A schedule version's habits in a cycle, in order, each as the version that cycle used. Deleted habits are
+        // filtered out by the model, so they're skipped.
+        List<HabitInSchedule> HabitsOf(ScheduleVersion version, Cycle cycle) =>
         [
             .. rows[version.Id]
-                .Where(r => habits.ContainsKey(r.RootHabitId))
+                .Where(r => habitVersions.Contains(r.RootHabitId))
                 .OrderBy(r => r.Position)
-                .Select(r => InSchedule(habits[r.RootHabitId], r))
+                .Select(r => InSchedule(HabitVersions.ForCycle(habitVersions[r.RootHabitId], cycle.Last, profile.TimeZone), r))
         ];
 
         return [.. schedules.Select(s => AsOf(s, [.. versions[s.Id]], today, HabitsOf))];
@@ -512,9 +515,10 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
     // starts after today (a schedule that hasn't started, or a start moved past today), it shows that
     // upcoming version's first cycle instead, as not started; the days before it stay with the old version.
     // The previous cycle is the one containing the day before the shown cycle, under the version in effect then
-    // (cut short where a later version took over); none before the schedule's first start.
+    // (cut short where a later version took over); none before the schedule's first start. Each cycle's habits show
+    // the habit version that cycle used.
     private static CurrentSchedule AsOf(
-        Schedule schedule, List<ScheduleVersion> versions, DateOnly today, Func<ScheduleVersion, List<HabitInSchedule>> habitsOf)
+        Schedule schedule, List<ScheduleVersion> versions, DateOnly today, Func<ScheduleVersion, Cycle, List<HabitInSchedule>> habitsOf)
     {
         ScheduleVersion shown;
         Cycle cycle;
@@ -535,10 +539,10 @@ public sealed class ScheduleService(HabitsDbContext db, TimeProvider clock)
         if (dayBefore >= versions.Min(v => v.EffectiveFrom))
         {
             var (version, previous) = InEffect(versions, dayBefore);
-            previousCycle = new PastCycle(previous, habitsOf(version));
+            previousCycle = new PastCycle(previous, habitsOf(version, previous));
         }
 
-        return new(schedule.Id, schedule.Revision, shown.Name, shown.CycleLengthDays, cycle, started, habitsOf(shown),
+        return new(schedule.Id, schedule.Revision, shown.Name, shown.CycleLengthDays, cycle, started, habitsOf(shown, cycle),
             previousCycle);
     }
 
