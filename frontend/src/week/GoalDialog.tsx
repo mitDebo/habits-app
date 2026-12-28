@@ -17,7 +17,7 @@ const MAX_OPTION = 20
 // Text and number boxes: white in both light and dark mode, like the login box's email field.
 const field = `${corners} w-full border border-gray-300 bg-white px-2 py-1.5 text-gray-900 [color-scheme:light]`
 
-export type GoalChoice = { id: number; name: string }
+export type GoalChoice = { id: string; name: string }
 
 type Props = {
   open: boolean
@@ -25,7 +25,7 @@ type Props = {
   // The user's goals that aren't in this plan yet. Leave both out (like on the Goals page) for a box that
   // only makes new goals: no Existing tab.
   available?: GoalChoice[]
-  onAddExisting?: (ids: number[]) => void
+  onAddExisting?: (ids: string[]) => void
   onCreate: (goal: NewGoal) => void
   // Your very first goal: the box walks you through it (see GoalPicker).
   firstGoal?: boolean
@@ -259,7 +259,7 @@ function ExistingGoals({
 }: {
   available: GoalChoice[]
   onClose: () => void
-  onAdd: (ids: number[]) => void
+  onAdd: (ids: string[]) => void
 }) {
   // The goal chosen in the dropdown ('' until one is picked).
   const [picked, setPicked] = useState('')
@@ -267,7 +267,7 @@ function ExistingGoals({
   const add = (event: FormEvent) => {
     event.preventDefault()
     if (!picked) return
-    onAdd([Number(picked)])
+    onAdd([picked])
     onClose()
   }
 

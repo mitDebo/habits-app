@@ -14,11 +14,24 @@ export type HabitJson = {
   schedules?: string[]
 }
 
+// The server sends a setting that isn't set as null; the app's habit boxes expect it to be missing.
+function withoutNulls(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutNulls)
+  if (value && typeof value === 'object')
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([, v]) => v !== null)
+        .map(([k, v]) => [k, withoutNulls(v)]),
+    )
+  return value
+}
+
 // Server → app. ("displayType" on the server is "show" in the app's habit boxes.)
 export function fromJson(json: HabitJson): Habit {
   const base = { id: json.id, name: json.name, schedules: json.schedules ?? [] }
-  const { displayType, ...rest } = json.settings as { displayType?: string } & Record<string, unknown>
-  if (json.kind === 'toggle') return { ...base, kind: 'toggle', mark: (json.settings.mark as ToggleMark) ?? '✓' }
+  const settings = withoutNulls(json.settings) as Record<string, unknown>
+  const { displayType, ...rest } = settings as { displayType?: string } & Record<string, unknown>
+  if (json.kind === 'toggle') return { ...base, kind: 'toggle', mark: (settings.mark as ToggleMark) ?? '✓' }
   if (json.kind === 'number')
     return { ...base, kind: 'number', number: { ...(rest as NumberSettings), show: displayType as NumberSettings['show'] } }
   return { ...base, kind: 'choice', choice: { ...(rest as ChoiceSettings), show: displayType as ChoiceSettings['show'] } }

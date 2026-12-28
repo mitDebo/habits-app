@@ -8,13 +8,13 @@ const SLIVER_PX = 24 // how much of each card behind peeks out
 const SWIPE_PX = 40 // how far a swipe on the front card must go to flip to the next plan
 
 type Props = {
-  sheets: { id: number; name: string }[]
-  activeId: number
+  sheets: { id: string; name: string }[]
+  activeId: string
   editing: boolean
-  onSelect: (id: number) => void
-  onRename: (id: number, name: string) => void
+  onSelect: (id: string) => void
+  onRename: (id: string, name: string) => void
   onAdd: () => void
-  onRemove: (id: number) => void
+  onRemove: (id: string) => void
 }
 
 // A short label for a card's sliver: the first letter of each word, plus any number ("Schedule 2" → "S2",
@@ -39,8 +39,8 @@ export function SheetTabs({ sheets, activeId, editing, onSelect, onRename, onAdd
   const shown = editing || sheets.length > 1
   const canAdd = editing && sheets.length < MAX_SHEETS
   const canRemove = editing && sheets.length > 1
-  const [renaming, setRenaming] = useState<{ id: number; name: string } | null>(null)
-  const [confirmingId, setConfirming] = useState<number | null>(null)
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
+  const [confirmingId, setConfirming] = useState<string | null>(null)
   // "Delete?" only ever shows in edit mode (leaving edit mode cancels it).
   const confirming = editing ? confirmingId : null
   const confirmCard = useRef<HTMLButtonElement>(null)
