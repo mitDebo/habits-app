@@ -1,17 +1,19 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 
 namespace HabitsApp.Api.IntegrationTests.Infrastructure;
 
-// Shared scaffolding for the endpoint tests: one in-memory app per test class (the class fixture),
-// plus the helpers every endpoint needs. Endpoint-specific helpers stay in their own test classes.
+// Shared scaffolding for the endpoint tests: one in-memory app per test class (the class fixture), plus the helpers
+// every test needs. Each feature's response shapes and calls live in its own <Feature>Api class
+// (Endpoints/Habits/HabitsApi.cs, …), brought in with `using static`.
 public abstract class ApiTest(HabitsApiFactory factory) : IClassFixture<HabitsApiFactory>
 {
     protected HabitsApiFactory Factory { get; } = factory;
 
-    protected static CancellationToken Ct => TestContext.Current.CancellationToken;
+    public static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     // A signed-in user who has been through first visit (POST /api/me), in New York time.
     protected async Task<HttpClient> NewUser(Guid? userId = null)
@@ -22,24 +24,15 @@ public abstract class ApiTest(HabitsApiFactory factory) : IClassFixture<HabitsAp
         return client;
     }
 
-    // A habit for the signed-in user (a toggle unless told otherwise; settings as JSON); returns its id.
-    protected static async Task<Guid> CreateHabit(HttpClient client, string name, string kind = "toggle", string? settings = null)
-    {
-        var json = settings is null
-            ? $$"""{"name":"{{name}}","kind":"{{kind}}"}"""
-            : $$"""{"name":"{{name}}","kind":"{{kind}}","settings":{{settings}}}""";
-        var response = await SendJson(client, HttpMethod.Post, "/api/habits", json);
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<CreatedHabit>(Ct))!.Id;
-    }
-
-    private sealed record CreatedHabit(Guid Id);
+    // Noon in New York on the given day, so "today" for a New York profile is that day.
+    protected void Today(int year, int month, int day) =>
+        Factory.Clock.Set(new DateTimeOffset(year, month, day, 17, 0, 0, TimeSpan.Zero));
 
     // A signed-in user whose first visit hasn't happened yet, so there's no profile.
     protected HttpClient UserWithoutProfile() => Factory.CreateClientFor(Guid.NewGuid());
 
     // Sends a raw JSON body, so a test sends exactly the JSON it means (invalid JSON included).
-    protected static Task<HttpResponseMessage> SendJson(HttpClient client, HttpMethod method, string url, string json) =>
+    public static Task<HttpResponseMessage> SendJson(HttpClient client, HttpMethod method, string url, string json) =>
         client.SendAsync(new HttpRequestMessage(method, url)
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json"),
@@ -62,4 +55,12 @@ public abstract class ApiTest(HabitsApiFactory factory) : IClassFixture<HabitsAp
             $"Expected an error on {field} but got: {string.Join(", ", problem.Errors.Keys)}");
         Assert.Equal(["Unknown field."], messages);
     }
+
+    // Two JSON values with the same content (key order and number formatting aside).
+    protected static void AssertJson(string expected, JsonElement actual) =>
+        Assert.True(JsonElement.DeepEquals(JsonDocument.Parse(expected).RootElement, actual),
+            $"Expected {expected} but got {actual.GetRawText()}");
+
+    protected static void AssertJson(string expected, string actual) =>
+        AssertJson(expected, JsonDocument.Parse(actual).RootElement);
 }

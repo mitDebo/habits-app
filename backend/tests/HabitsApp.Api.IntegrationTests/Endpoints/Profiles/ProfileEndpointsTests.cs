@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using static HabitsApp.Api.IntegrationTests.Endpoints.Profiles.ProfilesApi;
 
 namespace HabitsApp.Api.IntegrationTests.Endpoints.Profiles;
 
@@ -15,26 +16,6 @@ public class ProfileEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
 
     // 03:00 UTC on 17 Nov 2026: still the 16th in New York, already the 17th in London.
     private static readonly DateTimeOffset EarlyOnThe17thUtc = new(2026, 11, 17, 3, 0, 0, TimeSpan.Zero);
-
-    private sealed record ProfileBody(
-        string TimeZone,
-        string WeekStart,
-        string DateFormat,
-        string ShortDateFormat,
-        DateOnly Today
-    );
-
-    private static async Task<ProfileBody> ReadProfile(HttpResponseMessage response)
-    {
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<ProfileBody>(Ct))!;
-    }
-
-    private static Task<HttpResponseMessage> PostMe(HttpClient client, object body) =>
-        client.PostAsJsonAsync("/api/me", body, Ct);
-
-    private static Task<HttpResponseMessage> PatchMe(HttpClient client, string json) =>
-        SendJson(client, HttpMethod.Patch, "/api/me", json);
 
     // Read straight from the table: updated_at isn't part of the API.
     private static async Task<DateTime> UpdatedAt(Guid userId)

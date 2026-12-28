@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using static HabitsApp.Api.IntegrationTests.Endpoints.Schedules.SchedulesApi;
 
 namespace HabitsApp.Api.IntegrationTests.Endpoints.Schedules;
 
@@ -14,34 +15,8 @@ namespace HabitsApp.Api.IntegrationTests.Endpoints.Schedules;
 //                    { "id", "revision", "name", "start", "cycleLength" },    ← edit
 //                    { "id", "revision", "deleted": true } ] }                ← delete
 // and answers with the full list, exactly like GET. "Today" is the profile's (America/New_York).
-public class ScheduleEndpointsTests(HabitsApiFactory factory) : ScheduleApiTest(factory)
+public class ScheduleEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
 {
-    private sealed record CycleBody(
-        DateOnly First,
-        DateOnly Last
-    );
-
-    private sealed record ScheduleBody(
-        Guid Id,
-        int Revision,
-        string Name,
-        int CycleLength,
-        CycleBody CurrentCycle,
-        bool Started
-    );
-
-    private static async Task<List<ScheduleBody>> Saved(HttpResponseMessage response)
-    {
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<List<ScheduleBody>>(Ct))!;
-    }
-
-    private static async Task<List<ScheduleBody>> ListSchedules(HttpClient client)
-    {
-        var response = await client.GetAsync("/api/schedules", Ct);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<List<ScheduleBody>>(Ct))!;
-    }
 
     // ---- GET /api/schedules ----------------------------------------------------------------
 
@@ -69,7 +44,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ScheduleApiTest(
         Assert.Equal(7, saved.CycleLength);
         Assert.Equal(new CycleBody(new(2026, 11, 16), new(2026, 11, 22)), saved.CurrentCycle);
         Assert.True(saved.Started);
-        Assert.Equal(saved, Assert.Single(await ListSchedules(client)));
+        Assert.Equivalent(saved, Assert.Single(await ListSchedules(client)));
     }
 
     // Weekly, anchored Mon 2 Nov, asked Wed 18 Nov → the cycle Mon 16 – Sun 22.
@@ -357,7 +332,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ScheduleApiTest(
         Assert.Equal(new CycleBody(new(2026, 11, 19), new(2026, 11, 25)), moved.CurrentCycle);
         Assert.Equal("Renamed", moved.Name);
         Assert.False(moved.Started);
-        Assert.Equal(moved, Assert.Single(await ListSchedules(client)));
+        Assert.Equivalent(moved, Assert.Single(await ListSchedules(client)));
         Assert.Equal(new DateOnly[] { new(2026, 11, 2), new(2026, 11, 19) },
             (await Versions(schedule.Id)).Select(v => v.EffectiveFrom));
     }
@@ -487,7 +462,7 @@ public class ScheduleEndpointsTests(HabitsApiFactory factory) : ScheduleApiTest(
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Empty(await ListSchedules(bob));
-        Assert.Equal(alicesSchedule, Assert.Single(await ListSchedules(alice)));
+        Assert.Equivalent(alicesSchedule, Assert.Single(await ListSchedules(alice)));
     }
 
     [Fact]

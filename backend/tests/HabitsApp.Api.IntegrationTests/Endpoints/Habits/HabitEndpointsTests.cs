@@ -4,6 +4,7 @@ using System.Text.Json;
 using HabitsApp.Api.Habits;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using static HabitsApp.Api.IntegrationTests.Endpoints.Habits.HabitsApi;
 
 namespace HabitsApp.Api.IntegrationTests.Endpoints.Habits;
 
@@ -13,35 +14,8 @@ namespace HabitsApp.Api.IntegrationTests.Endpoints.Habits;
 // and unset optional fields left out. The detailed settings rules are unit-tested in HabitRulesTests.
 public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
 {
-    private sealed record HabitBody(
-        Guid Id,
-        string Kind,
-        string Name,
-        JsonElement Settings,
-        JsonElement Schedules
-    );
 
     private const string Toggle = """{"name":"Read","kind":"toggle","settings":{"mark":"✗"}}""";
-
-    private static Task<HttpResponseMessage> PostHabit(HttpClient client, string json) =>
-        SendJson(client, HttpMethod.Post, "/api/habits", json);
-
-    private static async Task<HabitBody> Created(HttpResponseMessage response)
-    {
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<HabitBody>(Ct))!;
-    }
-
-    private static async Task<List<HabitBody>> ListHabits(HttpClient client)
-    {
-        var response = await client.GetAsync("/api/habits", Ct);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<List<HabitBody>>(Ct))!;
-    }
-
-    private static void AssertJson(string expected, JsonElement actual) =>
-        Assert.True(JsonElement.DeepEquals(JsonDocument.Parse(expected).RootElement, actual),
-            $"Expected {expected} but got {actual.GetRawText()}");
 
     // ---- POST /api/habits: toggle ----------------------------------------------------------
 
@@ -55,7 +29,7 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Assert.Equal("toggle", habit.Kind);
         Assert.Equal("Read", habit.Name);
         AssertJson("""{"mark":"✗"}""", habit.Settings);
-        AssertJson("[]", habit.Schedules);
+        Assert.Empty(habit.Schedules);
         var listed = Assert.Single(await ListHabits(client));
         Assert.Equal(habit.Id, listed.Id);
         Assert.Equal(habit.Name, listed.Name);
@@ -176,7 +150,7 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Assert.Equal("number", habit.Kind);
         Assert.Equal("Pages", habit.Name);
         AssertJson(settings, habit.Settings);
-        AssertJson("[]", habit.Schedules);
+        Assert.Empty(habit.Schedules);
         var listed = Assert.Single(await ListHabits(client));
         Assert.Equal(habit.Id, listed.Id);
         Assert.Equal(habit.Name, listed.Name);
@@ -252,7 +226,7 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Assert.Equal("choice", habit.Kind);
         Assert.Equal("Lunch", habit.Name);
         AssertJson(settings, habit.Settings);
-        AssertJson("[]", habit.Schedules);
+        Assert.Empty(habit.Schedules);
         var listed = Assert.Single(await ListHabits(client));
         Assert.Equal(habit.Id, listed.Id);
         Assert.Equal(habit.Name, listed.Name);
@@ -431,9 +405,6 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
     // ---- GET /api/habits/{habitId} ---------------------------------------------------------
     // Root id in the URL. Added Dec 24 (walkthrough-edits PR #41, phase 2).
 
-    private static Task<HttpResponseMessage> GetHabit(HttpClient client, Guid habitId) =>
-        client.GetAsync($"/api/habits/{habitId}", Ct);
-
     [Fact]
     public async Task A_habit_can_be_read_by_its_id()
     {
@@ -448,7 +419,7 @@ public class HabitEndpointsTests(HabitsApiFactory factory) : ApiTest(factory)
         Assert.Equal("toggle", habit.Kind);
         Assert.Equal("Read", habit.Name);
         AssertJson("""{"mark":"✗"}""", habit.Settings);
-        AssertJson("[]", habit.Schedules);
+        Assert.Empty(habit.Schedules);
     }
 
     [Fact]
