@@ -190,4 +190,91 @@ public class HabitDeleteTests(HabitsApiFactory factory) : ApiTest(factory)
         Assert.Equal([fresh], (await ListHabits(client)).Select(h => h.Id));
         Assert.Empty(await GetResults(client, "2026-11-16", "2026-11-22"));
     }
+
+    // ---- afterwards, and errors ------------------------------------------------------------------
+    // A deleted habit is gone: anything that names it is a 404, exactly like a habit that never existed.
+
+    // Read in a weekly schedule from Mon 16, recorded today (Wed 18), then deleted.
+    private async Task<(HttpClient Client, Guid Read)> DeletedHabitWithAResult()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Read");
+        await WeeklySchedule(client, "2026-11-16", read);
+        await Recorded(await PutResult(client, read, Wed18, """{"toggled":true}"""));
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteHabit(client, read)).StatusCode);
+        return (client, read);
+    }
+
+    [Fact]
+    public async Task Recording_a_deleted_habit_is_404()
+    {
+        var (client, read) = await DeletedHabitWithAResult();
+
+        Assert.Equal(HttpStatusCode.NotFound, (await PutResult(client, read, Wed18, """{"toggled":true}""")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Clearing_a_deleted_habits_day_is_404()
+    {
+        var (client, read) = await DeletedHabitWithAResult();
+
+        Assert.Equal(HttpStatusCode.NotFound, (await DeleteResult(client, read, Wed18)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Editing_a_deleted_habit_is_404()
+    {
+        var (client, read) = await DeletedHabitWithAResult();
+
+        var response = await PutHabit(client, read, """{"name":"Reading","kind":"toggle"}""");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    // Already gone: deleting it again is a 404, and nothing changes.
+    [Fact]
+    public async Task Deleting_a_habit_again_is_404()
+    {
+        var (client, read) = await DeletedHabitWithAResult();
+
+        Assert.Equal(HttpStatusCode.NotFound, (await DeleteHabit(client, read)).StatusCode);
+    }
+
+    // 404, never 403, and their habit stays exactly as it was.
+    [Fact]
+    public async Task Deleting_someone_elses_habit_is_404_and_leaves_it()
+    {
+        Today(2026, 11, 18);
+        var alice = await NewUser();
+        var bob = await NewUser();
+        var alices = await CreateHabit(alice, "Alice's");
+
+        var response = await DeleteHabit(bob, alices);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal([alices], (await ListHabits(alice)).Select(h => h.Id));
+        Assert.Equal(new[] { false }, await VersionsDeleted(alices));
+    }
+
+    [Fact]
+    public async Task Deleting_a_habit_that_does_not_exist_is_404()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+
+        Assert.Equal(HttpStatusCode.NotFound, (await DeleteHabit(client, Guid.NewGuid())).StatusCode);
+    }
+
+    [Fact]
+    public async Task Delete_without_a_token_is_401()
+    {
+        Today(2026, 11, 18);
+        var read = await CreateHabit(await NewUser(), "Read");
+
+        var response = await DeleteHabit(Factory.CreateClient(), read);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(new[] { false }, await VersionsDeleted(read));
+    }
 }
