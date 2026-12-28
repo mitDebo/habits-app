@@ -314,4 +314,131 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         var result = Assert.Single(await GetResults(client, "2026-11-16", "2026-11-22"));
         Assert.Equal((read, Wed18), (result.HabitId, result.Date));
     }
+
+    // ---- versions over time ----------------------------------------------------------------------
+    // Each cycle uses the newest version created before it ended (cut-off: midnight after its last day, in the
+    // profile's time zone). So the current cycle shows the edit; a finished cycle keeps what it had.
+
+    // Pages (0–50) in a weekly schedule from Mon 9, set up on Mon 9, with 40 recorded on Wed 11.
+    private async Task<(HttpClient Client, Guid Pages)> PagesSinceMonday9()
+    {
+        Today(2026, 11, 9);
+        var client = await NewUser();
+        var pages = await CreateHabit(client, "Pages", "number", Pages);
+        await Saved(await PutSchedules(client, Save(
+            $$"""{"name":"Weekly","start":"2026-11-09","cycleLength":7,"habits":[{"habitId":"{{pages}}"}]}""")));
+        Today(2026, 11, 11);
+        await Recorded(await PutResult(client, pages, new DateOnly(2026, 11, 11), """{"number":40}"""));
+        return (client, pages);
+    }
+
+    private const string Reading30 = """{"step":1,"min":0,"max":30,"unit":"pages"}""";
+
+    [Fact]
+    public async Task The_current_cycle_shows_the_new_version_and_the_previous_cycle_the_old_one()
+    {
+        var (client, pages) = await PagesSinceMonday9();
+        Today(2026, 11, 18);
+
+        await ReadHabit(await PutHabit(client, pages, Habit("Reading", "number", Reading30)));
+
+        var schedule = Assert.Single(await ListSchedules(client));
+        var current = Assert.Single(schedule.Habits);
+        Assert.Equal((pages, "Reading"), (current.HabitId, current.Name));
+        AssertJson("""{"step":1,"min":0,"max":30,"unit":"pages","displayType":"entry"}""", current.Settings);
+        var previous = Assert.Single(schedule.PreviousCycle!.Habits);
+        Assert.Equal((pages, "Pages"), (previous.HabitId, previous.Name));
+        AssertJson("""{"step":1,"min":0,"max":50,"unit":"pages","displayType":"entry"}""", previous.Settings);
+    }
+
+    // The cycle Mon 9 – Sun 15 ends at midnight, New York time (05:00 UTC on Mon 16). An edit at 23:30 on Sun 15
+    // (04:30 UTC) was made before it ended, so that cycle uses the new version; one at 00:30 on Mon 16 wasn't.
+    [Theory]
+    [InlineData(4, 30, "Reading")]
+    [InlineData(5, 30, "Pages")]
+    public async Task A_cycle_uses_the_newest_version_created_before_its_midnight(int utcHour, int utcMinute, string shown)
+    {
+        var (client, pages) = await PagesSinceMonday9();
+        Factory.Clock.Set(new DateTimeOffset(2026, 11, 16, utcHour, utcMinute, 0, TimeSpan.Zero));
+
+        await ReadHabit(await PutHabit(client, pages, Habit("Reading", "number", Pages)));
+
+        Today(2026, 11, 18);
+        var schedule = Assert.Single(await ListSchedules(client));
+        Assert.Equal(shown, Assert.Single(schedule.PreviousCycle!.Habits).Name);
+        Assert.Equal("Reading", Assert.Single(schedule.Habits).Name);
+    }
+
+    // Two versions in the same cycle (a result recorded between the edits): the cycle shows the newest.
+    [Fact]
+    public async Task With_two_versions_in_one_cycle_the_newest_is_shown()
+    {
+        var (client, read) = await RecordedToggle("Read");
+        await ReadHabit(await PutHabit(client, read, Habit("Reading", "toggle", """{"mark":"✓"}""")));
+        Factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        await Recorded(await PutResult(client, read, Wed18, """{"toggled":true}"""));
+        Factory.Clock.Advance(TimeSpan.FromMinutes(1));
+
+        await ReadHabit(await PutHabit(client, read, Habit("Reading books", "toggle", """{"mark":"✗"}""")));
+
+        var shown = Assert.Single(Assert.Single(await ListSchedules(client)).Habits);
+        Assert.Equal("Reading books", shown.Name);
+        AssertJson("""{"mark":"✗"}""", shown.Settings);
+    }
+
+    [Fact]
+    public async Task The_habits_list_and_the_habit_show_the_newest_version()
+    {
+        var (client, pages) = await PagesSinceMonday9();
+        Today(2026, 11, 18);
+
+        await ReadHabit(await PutHabit(client, pages, Habit("Reading", "number", Reading30)));
+
+        Assert.Equal("Reading", Assert.Single(await ListHabits(client)).Name);
+        var habit = await ReadHabit(await GetHabit(client, pages));
+        Assert.Equal((pages, "Reading"), (habit.Id, habit.Name));
+        AssertJson("""{"step":1,"min":0,"max":30,"unit":"pages","displayType":"entry"}""", habit.Settings);
+    }
+
+    // Edits never rewrite results: 40 was recorded under 0–50 and stays 40 after the range becomes 0–30.
+    [Fact]
+    public async Task Old_results_keep_their_values_after_the_range_shrinks()
+    {
+        var (client, pages) = await PagesSinceMonday9();
+        Today(2026, 11, 18);
+
+        await ReadHabit(await PutHabit(client, pages, Habit("Pages", "number", Reading30)));
+
+        AssertJson("""{"number":40}""", Assert.Single(await GetResults(client, "2026-11-09", "2026-11-15")).Value);
+    }
+
+    // New results are checked against the new settings: 40 no longer fits 0–30, 30 does.
+    [Fact]
+    public async Task New_results_follow_the_new_settings()
+    {
+        var (client, pages) = await PagesSinceMonday9();
+        Today(2026, 11, 18);
+        await ReadHabit(await PutHabit(client, pages, Habit("Pages", "number", Reading30)));
+
+        await AssertValidationError(await PutResult(client, pages, Wed18, """{"number":40}"""), "number");
+        await Recorded(await PutResult(client, pages, Wed18, """{"number":30}"""));
+    }
+
+    // In place (nothing recorded since the version was created) means every cycle using that version shows the change.
+    [Fact]
+    public async Task An_in_place_edit_shows_in_every_cycle_using_that_version()
+    {
+        Today(2026, 11, 9);
+        var client = await NewUser();
+        var read = await CreateHabit(client, "Raed");
+        await Saved(await PutSchedules(client, Save(
+            $$"""{"name":"Weekly","start":"2026-11-09","cycleLength":7,"habits":[{"habitId":"{{read}}"}]}""")));
+        Today(2026, 11, 18);
+
+        await ReadHabit(await PutHabit(client, read, Habit("Read", "toggle", """{"mark":"✓"}""")));
+
+        var schedule = Assert.Single(await ListSchedules(client));
+        Assert.Equal("Read", Assert.Single(schedule.Habits).Name);
+        Assert.Equal("Read", Assert.Single(schedule.PreviousCycle!.Habits).Name);
+    }
 }
