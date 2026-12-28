@@ -4,7 +4,7 @@ using System.Text.Json;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
-namespace HabitsApp.Api.IntegrationTests.Endpoints;
+namespace HabitsApp.Api.IntegrationTests.Endpoints.Habits;
 
 // Spec: v1-test-scenarios / slice 6 — editing habits.
 // PUT /api/habits/{habitId} (root id) with the full new state, like POST: { "name", "kind", "settings" }.
