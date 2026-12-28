@@ -4,6 +4,7 @@ using System.Text.Json;
 using HabitsApp.Api.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using static HabitsApp.Api.IntegrationTests.Endpoints.Habits.HabitsApi;
+using static HabitsApp.Api.IntegrationTests.Endpoints.Recording.ResultsApi;
 using static HabitsApp.Api.IntegrationTests.Endpoints.Schedules.SchedulesApi;
 
 namespace HabitsApp.Api.IntegrationTests.Endpoints.Habits;
@@ -168,5 +169,149 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         var schedule = JsonDocument.Parse(await listed.Content.ReadAsStringAsync(Ct)).RootElement[0];
         Assert.Equal(1, schedule.GetProperty("revision").GetInt32());
         Assert.Equal("Reading", schedule.GetProperty("habits")[0].GetProperty("name").GetString());
+    }
+
+    // ---- new versions: once something is recorded ------------------------------------------------
+    // A result recorded since the current version was created means that version is in use: any edit, a rename
+    // included, makes a new version, and the old one keeps its name and settings for the cycles that used it.
+    // (Cleared results don't count.) The habit keeps its id (the root id) throughout.
+
+    private static readonly DateOnly Wed18 = new(2026, 11, 18);
+
+    // Today Wed 18 Nov; the habits in a weekly schedule from Mon 16, so today can be recorded.
+    private static async Task InWeeklySchedule(HttpClient client, params Guid[] habits)
+    {
+        var items = string.Join(",", habits.Select(h => $$"""{"habitId":"{{h}}"}"""));
+        await Saved(await PutSchedules(client, Save(
+            $$"""{"name":"Weekly","start":"2026-11-16","cycleLength":7,"habits":[{{items}}]}""")));
+    }
+
+    // A toggle in a weekly schedule, recorded today.
+    private async Task<(HttpClient Client, Guid Habit)> RecordedToggle(string name)
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var habit = await CreateHabit(client, name);
+        await InWeeklySchedule(client, habit);
+        await Recorded(await PutResult(client, habit, Wed18, """{"toggled":true}"""));
+        Factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        return (client, habit);
+    }
+
+    [Fact]
+    public async Task Renaming_a_habit_with_a_result_makes_a_new_version()
+    {
+        var (client, read) = await RecordedToggle("Read");
+
+        var habit = await ReadHabit(await PutHabit(client, read, Habit("Reading", "toggle", """{"mark":"✓"}""")));
+
+        Assert.Equal((read, "Reading"), (habit.Id, habit.Name));
+        var versions = await Versions(read);
+        Assert.Equal(2, versions.Count);
+        Assert.Equal((read, (Guid?)null, "Read", true), (versions[0].Id, versions[0].ParentId, versions[0].Name, versions[0].Superseded));
+        Assert.NotEqual(read, versions[1].Id);
+        Assert.Equal(((Guid?)read, "Reading", false), (versions[1].ParentId, versions[1].Name, versions[1].Superseded));
+    }
+
+    // Even a change to how it looks: the cycles that used the old version keep showing it as it was.
+    [Fact]
+    public async Task Changing_only_the_mark_after_a_result_makes_a_new_version_too()
+    {
+        var (client, junk) = await RecordedToggle("Junk food");
+
+        await ReadHabit(await PutHabit(client, junk, Habit("Junk food", "toggle", """{"mark":"✗"}""")));
+
+        var versions = await Versions(junk);
+        Assert.Equal(2, versions.Count);
+        AssertJson("""{"mark":"✓"}""", versions[0].Settings);
+        AssertJson("""{"mark":"✗"}""", versions[1].Settings);
+    }
+
+    // A rename and a new range together: one new version holding both.
+    [Fact]
+    public async Task A_mixed_edit_after_a_result_makes_one_new_version()
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var pages = await CreateHabit(client, "Pages", "number", Pages);
+        await InWeeklySchedule(client, pages);
+        await Recorded(await PutResult(client, pages, Wed18, """{"number":20}"""));
+        Factory.Clock.Advance(TimeSpan.FromMinutes(1));
+
+        var habit = await ReadHabit(await PutHabit(client, pages,
+            Habit("Reading", "number", """{"step":1,"min":0,"max":100,"unit":"pages"}""")));
+
+        AssertJson("""{"step":1,"min":0,"max":100,"unit":"pages","displayType":"entry"}""", habit.Settings);
+        var versions = await Versions(pages);
+        Assert.Equal(2, versions.Count);
+        Assert.Equal(("Pages", "Reading"), (versions[0].Name, versions[1].Name));
+        AssertJson("""{"step":1,"min":0,"max":50,"unit":"pages","displayType":"entry"}""", versions[0].Settings);
+    }
+
+    // The new version has nothing recorded under it yet, so a second edit fixes it in place.
+    [Fact]
+    public async Task A_second_edit_with_nothing_recorded_since_updates_the_new_version_in_place()
+    {
+        var (client, read) = await RecordedToggle("Read");
+        await ReadHabit(await PutHabit(client, read, Habit("Reding", "toggle", """{"mark":"✓"}""")));
+        Factory.Clock.Advance(TimeSpan.FromMinutes(1));
+
+        await ReadHabit(await PutHabit(client, read, Habit("Reading", "toggle", """{"mark":"✓"}""")));
+
+        Assert.Equal(["Read", "Reading"], (await Versions(read)).Select(v => v.Name));
+    }
+
+    // Recorded again after the second version (re-recording a day counts: it changes the result): a third version,
+    // each pointing at the one before.
+    [Fact]
+    public async Task Another_result_after_a_version_means_the_next_edit_makes_another()
+    {
+        var (client, read) = await RecordedToggle("Read");
+        await ReadHabit(await PutHabit(client, read, Habit("Reading", "toggle", """{"mark":"✓"}""")));
+        Factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        await Recorded(await PutResult(client, read, Wed18, """{"toggled":true}"""));
+        Factory.Clock.Advance(TimeSpan.FromMinutes(1));
+
+        await ReadHabit(await PutHabit(client, read, Habit("Reading books", "toggle", """{"mark":"✓"}""")));
+
+        var versions = await Versions(read);
+        Assert.Equal(["Read", "Reading", "Reading books"], versions.Select(v => v.Name));
+        Assert.Equal(new Guid?[] { null, versions[0].Id, versions[1].Id }, versions.Select(v => v.ParentId));
+        Assert.Equal(new[] { true, true, false }, versions.Select(v => v.Superseded));
+    }
+
+    // A result that was recorded and then cleared doesn't count: nothing depends on the old version.
+    [Fact]
+    public async Task A_cleared_result_doesnt_count()
+    {
+        var (client, read) = await RecordedToggle("Raed");
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteResult(client, read, Wed18)).StatusCode);
+
+        await ReadHabit(await PutHabit(client, read, Habit("Read", "toggle", """{"mark":"✓"}""")));
+
+        Assert.Equal("Read", Assert.Single(await Versions(read)).Name);
+    }
+
+    // An edit that changes nothing writes nothing, results or not.
+    [Fact]
+    public async Task An_edit_that_changes_nothing_makes_no_version()
+    {
+        var (client, read) = await RecordedToggle("Read");
+
+        await ReadHabit(await PutHabit(client, read, Habit("Read", "toggle", """{"mark":"✓"}""")));
+
+        Assert.Single(await Versions(read));
+    }
+
+    // The habit's results keep pointing at the habit (its root id), so they're all still there after a new version.
+    [Fact]
+    public async Task Results_are_untouched_by_a_new_version()
+    {
+        var (client, read) = await RecordedToggle("Read");
+
+        await ReadHabit(await PutHabit(client, read, Habit("Reading", "toggle", """{"mark":"✓"}""")));
+
+        var result = Assert.Single(await GetResults(client, "2026-11-16", "2026-11-22"));
+        Assert.Equal((read, Wed18), (result.HabitId, result.Date));
     }
 }
