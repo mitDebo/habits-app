@@ -441,4 +441,95 @@ public class HabitEditTests(HabitsApiFactory factory) : ApiTest(factory)
         Assert.Equal("Read", Assert.Single(schedule.Habits).Name);
         Assert.Equal("Read", Assert.Single(schedule.PreviousCycle!.Habits).Name);
     }
+
+    // ---- errors ----------------------------------------------------------------------------------
+    // The same rules as creating, plus: the kind is required and can't change. Nothing is written.
+
+    [Theory]
+    [InlineData("number", Pages, """{"name":"Pages","kind":"toggle","settings":{}}""", "kind")]                 // kind can't change
+    [InlineData("number", Pages, """{"name":"Pages","settings":{"step":1}}""", "kind")]                         // kind is required
+    [InlineData("toggle", null, """{"name":"","kind":"toggle"}""", "name")]
+    [InlineData("toggle", null, """{"name":"Sixteen chars!!!","kind":"toggle"}""", "name")]
+    [InlineData("number", Pages, """{"name":"Pages","kind":"number","settings":{"step":0}}""", "settings.step")]
+    [InlineData("number", Pages, """{"name":"Pages","kind":"number","settings":{"step":1,"displayType":"slider"}}""", "settings.displayType")]
+    [InlineData("number", Pages, """{"name":"Pages","kind":"number","settings":{"step":"lots"}}""", "settings")]
+    [InlineData("choice", Lunch, """{"name":"Lunch","kind":"choice","settings":{"options":[{"emoji":"🥗"}]}}""", "settings.options")]
+    public async Task An_invalid_edit_is_400_naming_the_field_and_changes_nothing(
+        string kind, string? settings, string edit, string field)
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var habit = await CreateHabit(client, "Habit", kind, settings);
+        var before = await Versions(habit);
+
+        var response = await PutHabit(client, habit, edit);
+
+        await AssertValidationError(response, field);
+        Assert.Equal(before, await Versions(habit));
+    }
+
+    // With a result recorded, an invalid edit still makes no version.
+    [Fact]
+    public async Task An_invalid_edit_of_a_habit_with_results_makes_no_version()
+    {
+        var (client, read) = await RecordedToggle("Read");
+
+        await AssertValidationError(await PutHabit(client, read, Habit("", "toggle", """{"mark":"✓"}""")), "name");
+
+        Assert.Single(await Versions(read));
+    }
+
+    [Theory]
+    [InlineData("""{"name":"Read","kind":"toggle","colour":"red"}""", "colour")]
+    [InlineData("""{"name":"Pages","kind":"number","settings":{"step":1,"show":"dial"}}""", "settings.show")]
+    public async Task An_unknown_field_is_400_naming_it(string edit, string field)
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var habit = await CreateHabit(client, "Habit", edit.Contains("number") ? "number" : "toggle",
+            edit.Contains("number") ? Pages : null);
+
+        await AssertUnknownField(await PutHabit(client, habit, edit), field);
+    }
+
+    // 404, never 403: another user's habit, a deleted one and a missing one all look the same.
+    [Theory]
+    [InlineData("someone else's")]
+    [InlineData("deleted")]
+    [InlineData("missing")]
+    public async Task Editing_a_habit_that_isnt_yours_is_404(string which)
+    {
+        Today(2026, 11, 18);
+        var client = await NewUser();
+        var mine = await CreateHabit(client, "Read");
+        var habit = which switch
+        {
+            "someone else's" => await CreateHabit(await NewUser(), "Theirs"),
+            "deleted" => mine,
+            _ => Guid.NewGuid(),
+        };
+        if (which == "deleted")
+        {
+            await using var db = DatabaseFixture.CreateDbContext();
+            await db.Database.ExecuteSqlAsync($"UPDATE habits.habits SET deleted_at = now() WHERE root_id = {mine}", Ct);
+        }
+
+        var response = await PutHabit(client, habit, Habit("Renamed", "toggle", """{"mark":"✓"}"""));
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        if (which == "someone else's")
+            Assert.Equal("Theirs", Assert.Single(await Versions(habit)).Name);
+    }
+
+    [Fact]
+    public async Task Put_without_a_token_is_401()
+    {
+        Today(2026, 11, 18);
+        var habit = await CreateHabit(await NewUser(), "Read");
+
+        var response = await PutHabit(Factory.CreateClient(), habit, Habit("Renamed", "toggle", """{"mark":"✓"}"""));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("Read", Assert.Single(await Versions(habit)).Name);
+    }
 }
