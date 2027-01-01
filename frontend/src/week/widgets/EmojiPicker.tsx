@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ALL_EMOJI, firstEmoji, suggestEmoji } from '@/week/emoji'
+import { loadEmojiIndex, searchEmoji } from '@/week/emojiSearch'
 
 const corners = 'rounded-[5px]'
 const PANEL_WIDTH = 288 // px: eight emoji across, plus padding
 const GAP = 4 // px between the button and the panel
+const MAX_RESULTS = 64 // eight rows of search results
 
 type Props = {
   value: string
@@ -23,6 +25,17 @@ export function EmojiPicker({ value, onPick, label, hint }: Props) {
   const button = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const [spot, setSpot] = useState<{ left: number; top: number } | null>(null)
+  // Every emoji, searchable by name and keywords: fetched the first time a panel opens (until then, searching
+  // only looks through the hand-picked common ones).
+  const [index, setIndex] = useState<Awaited<ReturnType<typeof loadEmojiIndex>> | null>(null)
+  useEffect(() => {
+    if (!open || index) return
+    let current = true
+    loadEmojiIndex().then((all) => current && setIndex(all))
+    return () => {
+      current = false
+    }
+  }, [open, index])
 
   const close = () => {
     setOpen(false)
@@ -81,10 +94,11 @@ export function EmojiPicker({ value, onPick, label, hint }: Props) {
   // What's in the panel. While searching: the matches (and the emoji itself, if one was typed or pasted).
   // Otherwise: suggestions for the option's name (if it has one), then everything.
   const typed = firstEmoji(search)
+  const find = (text: string, limit: number) => (index ? searchEmoji(index, text, limit) : suggestEmoji(text, limit))
   const sections: [string, string[]][] = search.trim()
-    ? [['Results', [...new Set([...(typed ? [typed] : []), ...suggestEmoji(search, ALL_EMOJI.length)])]]]
+    ? [['Results', [...new Set([...(typed ? [typed] : []), ...find(search, MAX_RESULTS)])]]]
     : [
-        ...(hint.trim() ? ([['Suggested', suggestEmoji(hint, 8)]] as [string, string[]][]) : []),
+        ...(hint.trim() ? ([['Suggested', find(hint, 8)]] as [string, string[]][]) : []),
         ['All', ALL_EMOJI],
       ]
 

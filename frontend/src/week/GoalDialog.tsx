@@ -33,11 +33,14 @@ type Props = {
   // tab is there (a habit's kind is set when it's made and can't change). Saving calls onCreate with the
   // new settings.
   edit?: NewGoal
+  // Copying an existing habit: like editing (its settings filled in, only its kind's tab), but saving makes a
+  // new, separate habit ("Copy habit", button "New").
+  copy?: NewGoal
 }
 
 // A box that pops up over the page (which goes dark behind it) for adding goals to the plan. Close it
 // with Cancel, Esc, or by clicking the dark area. Like the login box, it uses the browser's own <dialog>.
-export function GoalDialog({ open, onClose, available, onAddExisting, onCreate, firstGoal, edit }: Props) {
+export function GoalDialog({ open, onClose, available, onAddExisting, onCreate, firstGoal, edit, copy }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
@@ -64,6 +67,7 @@ export function GoalDialog({ open, onClose, available, onAddExisting, onCreate, 
           onCreate={onCreate}
           firstGoal={firstGoal}
           edit={edit}
+          copy={copy}
         />
       )}
     </dialog>
@@ -91,15 +95,25 @@ const tabs: { id: Tab; label: string; group: string }[] = [
 //
 // Your first goal (`firstGoal`) is walked through, one nudge at a time: a welcome page with an arrow at the
 // Toggle tab; then, on the Toggle tab, a nudge to type a name; then one at the New button to save it.
-function GoalPicker({ available, onClose, onAddExisting, onCreate, firstGoal = false, edit }: Omit<Props, 'open'>) {
+function GoalPicker({
+  available,
+  onClose,
+  onAddExisting,
+  onCreate,
+  firstGoal = false,
+  edit,
+  copy,
+}: Omit<Props, 'open'>) {
+  // The habit whose settings are filled in: the one being edited, or the one being copied.
+  const start = edit ?? copy
   // Start on "Your goals", unless there's nothing left there to add (or on the welcome page, the first time).
   // (Editing: straight to the habit's own kind.)
   const [tab, setTab] = useState<Page>(
-    edit ? edit.kind : firstGoal ? 'welcome' : available && available.length > 0 ? 'existing' : 'toggle',
+    start ? start.kind : firstGoal ? 'welcome' : available && available.length > 0 ? 'existing' : 'toggle',
   )
   // Without `available`, only the New tabs. Editing: only the habit's own kind, under a "Type" heading.
-  const shownTabs = edit
-    ? tabs.filter((t) => t.id === edit.kind).map((t) => ({ ...t, group: 'Type' }))
+  const shownTabs = start
+    ? tabs.filter((t) => t.id === start.kind).map((t) => ({ ...t, group: 'Type' }))
     : available
       ? tabs
       : tabs.filter((t) => t.group === 'New')
@@ -118,7 +132,7 @@ function GoalPicker({ available, onClose, onAddExisting, onCreate, firstGoal = f
     <div className="flex max-h-[calc(100dvh-2rem)] flex-col">
       {/* The banner across the top. */}
       <h2 id="goal-dialog-title" className="border-b bg-header px-5 py-3 text-xl font-semibold">
-        {edit ? 'Edit habit' : 'Add a habit'}
+        {edit ? 'Edit habit' : copy ? 'Copy habit' : 'Add a habit'}
       </h2>
       <div className="flex min-h-0 flex-1">
         {/* Tabs down the left edge, like an address book's: a shaded column of bordered tabs, flush with
@@ -194,7 +208,7 @@ function GoalPicker({ available, onClose, onAddExisting, onCreate, firstGoal = f
                   onClose={onClose}
                   onCreate={onCreate}
                   guide={firstGoal}
-                  initial={edit?.kind === 'toggle' ? edit : undefined}
+                  initial={start?.kind === 'toggle' ? start : undefined}
                   submitLabel={submitLabel}
                 />
               )}
@@ -202,7 +216,7 @@ function GoalPicker({ available, onClose, onAddExisting, onCreate, firstGoal = f
                 <NewNumber
                   onClose={onClose}
                   onCreate={onCreate}
-                  initial={edit?.kind === 'number' ? edit : undefined}
+                  initial={start?.kind === 'number' ? start : undefined}
                   submitLabel={submitLabel}
                 />
               )}
@@ -210,7 +224,7 @@ function GoalPicker({ available, onClose, onAddExisting, onCreate, firstGoal = f
                 <NewChoice
                   onClose={onClose}
                   onCreate={onCreate}
-                  initial={edit?.kind === 'choice' ? edit : undefined}
+                  initial={start?.kind === 'choice' ? start : undefined}
                   submitLabel={submitLabel}
                 />
               )}

@@ -1,6 +1,7 @@
 // Emoji suggested while typing a choice option, each with words it matches. The first ones are what's
-// shown before anything is typed. (A small hand-picked set for the prototype, not every emoji.)
-const EMOJI: [string, string][] = [
+// shown before anything is typed. A small hand-picked set of common picks: searching also looks through every
+// emoji (see emojiSearch.ts), and these words are added to theirs.
+export const EMOJI: [string, string][] = [
   ['👍', 'yes good ok up thumbs'],
   ['👎', 'no bad down thumbs'],
   ['😀', 'happy great smile good'],

@@ -1,13 +1,17 @@
 import { useEffect, useState } from 'react'
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Copy, Pencil, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/auth/context'
 import { createHabit, deleteHabit, describeHabit, listHabits, updateHabit, type Habit } from '@/habits/api'
 import { listSchedules } from '@/schedules/api'
-import { GoalDialog } from '@/week/GoalDialog'
+import { GoalDialog, MAX_GOAL_NAME } from '@/week/GoalDialog'
 import type { NewGoal } from '@/week/goalKinds'
 
 const corners = 'rounded-[5px]'
+
+// A copy's starting name: "Reading copy", or the same name if that wouldn't fit the name limit (duplicate names
+// are fine, and you can rename it before saving).
+const copyName = (name: string) => ([...name].length + 5 <= MAX_GOAL_NAME ? `${name} copy` : name)
 
 // Your habits, from the server. Each shows its kind and settings and which schedules it's in. New habit opens
 // the same Add a habit box as the grid (just the New tabs); a habit made here isn't in any schedule until you
@@ -22,6 +26,8 @@ export function GoalsPage() {
   const [adding, setAdding] = useState(false)
   // The habit open in the Edit habit box (null when none is).
   const [editing, setEditing] = useState<Habit | null>(null)
+  // The habit open in the Copy habit box (null when none is).
+  const [copying, setCopying] = useState<Habit | null>(null)
   // The goal whose Delete is waiting for a "yes" (null when none is).
   const [confirming, setConfirming] = useState<string | null>(null)
 
@@ -126,6 +132,14 @@ export function GoalsPage() {
                     </button>
                     <button
                       type="button"
+                      aria-label={`Copy ${goal.name}`}
+                      onClick={() => setCopying(goal)}
+                      className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                      <Copy aria-hidden="true" className="size-4" />
+                    </button>
+                    <button
+                      type="button"
                       aria-label={`Delete ${goal.name}`}
                       onClick={() => setConfirming(goal.id)}
                       className="rounded-md p-1.5 text-muted-foreground hover:bg-destructive hover:text-white"
@@ -148,6 +162,15 @@ export function GoalsPage() {
         onClose={() => setEditing(null)}
         onCreate={saveEdit}
         edit={editing ?? undefined}
+      />
+      {/* Copying: the same box, filled in with the habit's name and settings; saving makes a new habit (its own
+          id, nothing recorded, in no schedule). */}
+      <GoalDialog
+        key={`copy-${copying?.id ?? 'none'}`}
+        open={copying !== null}
+        onClose={() => setCopying(null)}
+        onCreate={create}
+        copy={copying ? { ...copying, name: copyName(copying.name) } : undefined}
       />
     </section>
   )
